@@ -64,8 +64,9 @@ function layoutHeader(string $pageTitle = '', string $extraHead = ''): void
   if ($role === ROLE_ADMIN) {
     $nav .= '<div class="nav-section-label">Kapehan ni Amang</div>';
     $nav .= navItem('fa-chart-line',   'Sales',      $appUrl . '/admin/sales.php',     $pageTitle);
-    $nav .= navItem('fa-mug-hot',      'Ordering',   $appUrl . '/admin/ordering.php',  $pageTitle);
+    $nav .= navItem('fa-mug-hot',      'Menu',       $appUrl . '/admin/ordering.php',  $pageTitle);
     $nav .= navItem('fa-boxes-stacked', 'Inventory',  $appUrl . '/admin/inventory.php', $pageTitle);
+    $nav .= navItem('fa-trash-can', 'Waste & Spoilage', $appUrl . '/admin/inventory-waste.php', $pageTitle);
     $nav .= navItem('fa-flask',        'Recipes',    $appUrl . '/admin/recipes.php',   $pageTitle);
     $nav .= navItem('fa-cash-register', 'Cash Drawer', $appUrl . '/admin/cash-drawer.php', $pageTitle);
     $nav .= navItem('fa-award',        'Loyalty',     $appUrl . '/admin/loyalty.php',   $pageTitle);
@@ -84,6 +85,7 @@ function layoutHeader(string $pageTitle = '', string $extraHead = ''): void
     $nav .= '<div class="nav-section-label">Operations</div>';
     $nav .= navItem('fa-chart-simple', 'Dashboard',   $appUrl . '/cashier/dashboard.php',  $pageTitle);
     $nav .= navItem('fa-store',        'Walk-in POS', $appUrl . '/cashier/walkin.php',      $pageTitle);
+    $nav .= navItem('fa-trash-can',    'Waste & Spoilage', $appUrl . '/admin/inventory-waste.php', $pageTitle);
     $nav .= navItem('fa-cash-register', 'Cash Drawer', $appUrl . '/cashier/cash-drawer.php', $pageTitle);
     $nav .= navItem('fa-clock',        'Pre-orders',  $appUrl . '/cashier/preorders.php',   $pageTitle, $preorderCount, $preorderUrgency);
     $nav .= navItem('fa-clock-rotate-left', 'Order History', $appUrl . '/cashier/orders.php',    $pageTitle);

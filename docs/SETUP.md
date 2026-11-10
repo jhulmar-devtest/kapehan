@@ -32,11 +32,11 @@ anyone who clones the repo to try it out.
 3. **Create your database:**
    - Open phpMyAdmin (or any MySQL client).
    - Create a database named `kapehan_amang`.
-   - Import `database/kapehan_db.sql` into it. This already includes every
-     column added by the files in `database/migrations/` — you don't need to
-     run those separately on a fresh database. They're only there in case
-     someone is updating an **existing** database that was set up before a
-     given migration was added (see the date in each migration's filename).
+   - Import `database/kapehan_db.sql` into it only when using a matching
+     application release. This tracked export may lag behind newer migrations.
+     After importing, run the migration commands below and confirm that every
+     migration is reported as applied before opening the app. Do not assume the
+     SQL export alone contains the latest schema.
 
 4. **Create your local secrets file:**
 
@@ -89,8 +89,10 @@ values forward into your own `secrets.php`.
 
 ## Database migrations
 
-New schema changes go in `database/migrations/` as a new dated `.sql` file
-and are mirrored in `database/kapehan_db.sql` for fresh installs. The
+New schema changes go in `database/migrations/` as a new dated `.sql` file.
+The checked-in SQL export is a sample baseline and may not contain recent
+schema changes; use migrations to bring it current. Any release refresh of the
+export should use a sanitized fixture, not operational customer/order data. The
 `database/migrate.php` CLI runner records each migration and its checksum in
 `schema_migrations`:
 
@@ -99,9 +101,18 @@ php database/migrate.php status
 php database/migrate.php apply
 ```
 
-Fresh imports include the schema and migration history. Existing databases
-created before migration tracking was added should first be checked to ensure
-they already include the older migrations, then run these once:
+After importing any dump, check migration state and apply pending migrations:
+
+```sh
+php database/migrate.php status
+php database/migrate.php apply
+```
+
+If apply reports a checksum mismatch, stop and restore the migration file that
+matches that database's recorded history; do not edit the checksum to bypass
+the check. Existing databases created before migration tracking was added
+should first be checked to ensure they already include the older migrations,
+then run these once:
 
 ```sh
 php database/migrate.php baseline-existing
@@ -121,6 +132,5 @@ Never re-import the full dump into a database with local order or inventory data
   existed).
 - If you add a new PHP dependency, commit the updated `composer.json` **and**
   `composer.lock` so everyone installs the same version.
-- If your change adds a new product image upload type, column, or table,
-  update `database/kapehan_db.sql` (and add a migration file if the team
-  already has existing local databases to carry forward).
+- Add a dated migration for every schema change and test it against a copy of
+  the current database before release.

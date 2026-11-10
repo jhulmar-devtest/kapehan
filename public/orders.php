@@ -70,6 +70,7 @@ if (isset($_GET['get_order_items'])) {
     $item['custom_note'] = '';
     $item['addon_ids'] = [];
     $item['addons'] = [];
+    $item['addon_quantities'] = [];
     $sizeAdjustment = 0.0;
 
     if ((int) $item['has_sizes'] === 1) {
@@ -102,15 +103,15 @@ if (isset($_GET['get_order_items'])) {
 
     try {
       $addonStmt = $db->prepare(
-        'SELECT a.id, a.name, a.price
-           FROM addons a JOIN product_addons pa ON pa.addon_id = a.id
-          WHERE pa.product_id = ? AND a.status = \'active\'
+        'SELECT a.id, a.name, a.price, a.measurement_unit, a.default_quantity
+           FROM addons a
+          WHERE a.status = \'active\'
             AND EXISTS (SELECT 1 FROM addon_ingredients ai WHERE ai.addon_id = a.id)
           ORDER BY a.id'
       );
-      $addonStmt->execute([(int) $item['product_id']]);
+      $addonStmt->execute();
       $availableAddons = $addonStmt->fetchAll(PDO::FETCH_ASSOC);
-      $savedAddonStmt = $db->prepare('SELECT addon_id, addon_name_snapshot FROM order_detail_addons WHERE order_detail_id = ? ORDER BY id');
+      $savedAddonStmt = $db->prepare('SELECT addon_id, addon_name_snapshot, measurement_unit_snapshot, measurement_amount_snapshot, quantity_per_product, price_at_time FROM order_detail_addons WHERE order_detail_id = ? ORDER BY id');
       $savedAddonStmt->execute([(int) $item['detail_id']]);
       $savedAddons = $savedAddonStmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -130,10 +131,16 @@ if (isset($_GET['get_order_items'])) {
     }
     $addonTotal = 0.0;
     foreach ($availableAddons as $availableAddon) {
-      if (in_array($availableAddon['name'], $requestedAddonNames, true)) {
+      $saved = null;
+      foreach ($savedAddons ?? [] as $savedAddon) {
+        if ((int) ($savedAddon['addon_id'] ?? 0) === (int) $availableAddon['id'] || (($savedAddon['addon_id'] ?? null) === null && $savedAddon['addon_name_snapshot'] === $availableAddon['name'])) { $saved = $savedAddon; break; }
+      }
+      if ($saved || in_array($availableAddon['name'], $requestedAddonNames, true)) {
+        $addonQuantity = max(1, min(20, (int) ($saved['quantity_per_product'] ?? 1)));
         $item['addon_ids'][] = (int) $availableAddon['id'];
-        $item['addons'][] = $availableAddon['name'];
-        $addonTotal += (float) $availableAddon['price'];
+        $item['addon_quantities'][(int) $availableAddon['id']] = $addonQuantity;
+        $item['addons'][] = $availableAddon['name'] . ($addonQuantity > 1 ? ' ×' . $addonQuantity : '');
+        $addonTotal += (float) $availableAddon['price'] * $addonQuantity;
       }
     }
     $item['unit_price'] = round((float) $item['base_price'] + $sizeAdjustment + $addonTotal, 2);

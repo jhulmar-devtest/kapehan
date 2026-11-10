@@ -8,6 +8,7 @@
 
 require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/loyalty.php';
+require_once __DIR__ . '/../../includes/order-pricing.php';
 requireRole(ROLE_CASHIER);
 require_once __DIR__ . '/ThermalPrinter.php';
 
@@ -41,13 +42,13 @@ if (!$order) {
 }
 
 $stmt = $db->prepare(
-  "SELECT od.quantity, od.price_at_time, od.subtotal, od.customization_note, pr.name
+  "SELECT od.id AS detail_id, od.quantity, od.price_at_time, od.subtotal, od.customization_note, pr.name
      FROM order_details od
      JOIN products pr ON od.product_id = pr.id
      WHERE od.order_id = ?"
 );
 $stmt->execute([$orderId]);
-$items = $stmt->fetchAll();
+$items = attachOrderLineAddonSnapshots($db, $stmt->fetchAll(PDO::FETCH_ASSOC));
 $loyaltyEntries = loyaltyHistoryForOrder($db, $orderId);
 
 // ── Config ────────────────────────────────────────────────────────────
@@ -96,8 +97,16 @@ foreach ($items as $idx => $item) {
   $p->item(
     (int)$item['quantity'],
     $item['name'],
-    (float)$item['subtotal']
+    (float)$item['subtotal'] - array_sum(array_map(static fn($a) => (float)$a['price_at_time'] * (float)$a['quantity_per_product'] * (int)$item['quantity'], $item['addons'] ?? []))
   );
+
+  foreach (($item['addons'] ?? []) as $addon) {
+    $measureQty = (float)$addon['measurement_amount_snapshot'] * (float)$addon['quantity_per_product'];
+    $measureText = rtrim(rtrim(number_format($measureQty, 3, '.', ''), '0'), '.');
+    $label = '+ ' . $addon['addon_name_snapshot'] . ' · ' . $measureText . ' ' . $addon['measurement_unit_snapshot'];
+    $lineTotal = (float)$addon['price_at_time'] * (float)$addon['quantity_per_product'] * (int)$item['quantity'];
+    $p->amount($label, $lineTotal);
+  }
 
   if ((int)$item['quantity'] > 1) {
     $p->line('  @P' . number_format((float)$item['price_at_time'], 2) . ' each');
@@ -117,7 +126,14 @@ $total = (float)$order['total_amount'];
 $paid  = (float)($order['amount_paid']  ?? 0);
 $chg   = (float)($order['change_given'] ?? 0);
 
-$p->amount('Subtotal', $total);
+if (in_array($order['discount_type'] ?? '', ['pwd', 'senior'], true)) {
+  $p->amount('Subtotal', (float)($order['subtotal_amount'] ?? 0));
+  $p->row('VAT exemption', '-P' . number_format((float)($order['vat_exemption_amount'] ?? 0), 2));
+  $privilegeLabel = $order['discount_type'] === 'pwd' ? 'PWD discount' : 'Senior discount';
+  $p->row($privilegeLabel, '-P' . number_format((float)($order['discount_amount'] ?? 0), 2));
+} else {
+  $p->amount('Subtotal', $total);
+}
 $p->sep('-');
 $p->amount('TOTAL', $total, true);
 foreach ($loyaltyEntries as $entry) {

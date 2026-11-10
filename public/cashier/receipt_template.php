@@ -42,12 +42,18 @@ $items = $items ?? [];
 
   <!-- Line items -->
   <div class="rcpt-items">
-    <?php foreach ($items as $item): ?>
+<?php foreach ($items as $item): $addonTotal = array_sum(array_map(static fn($a) => (float)$a['price_at_time'] * (float)$a['quantity_per_product'] * (int)$item['quantity'], $item['addons'] ?? [])); ?>
       <div class="rcpt-item">
         <span class="rcpt-item-name"><?= e($item['name']) ?></span>
         <span class="rcpt-item-qty">×<?= (int)$item['quantity'] ?></span>
-        <span class="rcpt-item-sub"><?= peso($item['subtotal']) ?></span>
+    <span class="rcpt-item-sub"><?= peso((float)$item['subtotal'] - $addonTotal) ?></span>
       </div>
+  <?php foreach (($item['addons'] ?? []) as $addon): $measure = (float)$addon['measurement_amount_snapshot'] * (float)$addon['quantity_per_product']; ?>
+    <div class="rcpt-item rcpt-item-addon">
+      <span class="rcpt-item-name">+ <?= e($addon['addon_name_snapshot']) ?><small style="display:block;color:var(--text-muted)"><?= rtrim(rtrim(number_format($measure, 3, '.', ''), '0'), '.') ?> <?= e($addon['measurement_unit_snapshot']) ?><?= (int)$item['quantity'] > 1 ? ' per item' : '' ?></small></span>
+      <span class="rcpt-item-sub"><?= peso((float)$addon['price_at_time'] * (float)$addon['quantity_per_product'] * (int)$item['quantity']) ?></span>
+    </div>
+  <?php endforeach; ?>
       <?php if (!empty($item['customization_note'])): ?>
         <div class="rcpt-item-note"><?= e($item['customization_note']) ?></div>
       <?php endif; ?>
@@ -58,6 +64,20 @@ $items = $items ?? [];
 
   <!-- Totals -->
   <div class="rcpt-totals">
+    <?php if (in_array($order['discount_type'] ?? '', ['pwd', 'senior'], true)): ?>
+      <div class="rcpt-total-row">
+        <span class="rcpt-total-lbl">Subtotal</span>
+        <span class="rcpt-total-val"><?= peso($order['subtotal_amount'] ?? 0) ?></span>
+      </div>
+      <div class="rcpt-total-row">
+        <span class="rcpt-total-lbl">VAT exemption</span>
+        <span class="rcpt-total-val">−<?= peso($order['vat_exemption_amount'] ?? 0) ?></span>
+      </div>
+      <div class="rcpt-total-row">
+        <span class="rcpt-total-lbl"><?= $order['discount_type'] === 'pwd' ? 'PWD' : 'Senior' ?> discount (20%)</span>
+        <span class="rcpt-total-val">−<?= peso($order['discount_amount'] ?? 0) ?></span>
+      </div>
+    <?php endif; ?>
     <div class="rcpt-total-grand">
       <span>TOTAL</span><span><?= peso($order['total_amount']) ?></span>
     </div>

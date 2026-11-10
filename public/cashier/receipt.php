@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/loyalty.php';
+require_once __DIR__ . '/../../includes/order-pricing.php';
 requireRole(ROLE_CASHIER);
 $db = Database::getInstance();
 
@@ -27,13 +28,13 @@ if (!$order) {
 }
 
 $stmt = $db->prepare(
-  "SELECT od.quantity, od.price_at_time, od.subtotal, od.customization_note, pr.name
+  "SELECT od.id AS detail_id, od.quantity, od.price_at_time, od.subtotal, od.customization_note, pr.name
    FROM order_details od
    JOIN products pr ON od.product_id = pr.id
    WHERE od.order_id = ?"
 );
 $stmt->execute([$orderId]);
-$items = $stmt->fetchAll();
+$items = attachOrderLineAddonSnapshots($db, $stmt->fetchAll(PDO::FETCH_ASSOC));
 $loyaltyEntries = loyaltyHistoryForOrder($db, $orderId);
 
 ob_start();

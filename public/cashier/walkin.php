@@ -73,15 +73,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['process_order'])) {
     $details[] = $line;
   }
 
-  // VAT is already included in price (VAT-inclusive), so VAT = subtotal * 12/112
-  $vatAmount      = round($subtotal * 12 / 112, 2);
-  $discountAmount = 0;
-  if ($discountType !== 'none') {
-    // PWD/Senior: 20% discount on VAT-exclusive base price
-    $vatExclusive   = round($subtotal - $vatAmount, 2);
-    $discountAmount = round($vatExclusive * 0.20, 2);
-  }
-  $total = round($subtotal - $discountAmount, 2);
+  // Menu prices are VAT-inclusive. For a PWD/Senior sale, remove the included
+  // VAT first, then apply the 20% privilege discount to the VAT-exclusive base.
+  $subtotalAmount = round($subtotal, 2);
+  $includedVat    = round($subtotalAmount * 12 / 112, 2);
+  $vatExemption   = $discountType !== 'none' ? $includedVat : 0.0;
+  $vatAmount      = $discountType !== 'none' ? 0.0 : $includedVat;
+  $vatExclusive   = round($subtotalAmount - $includedVat, 2);
+  $discountAmount = $discountType !== 'none' ? round($vatExclusive * 0.20, 2) : 0.0;
+  $total          = round($subtotalAmount - $vatExemption - $discountAmount, 2);
 
   if ($allOk) {
     $gcashRefLockName = null;
@@ -137,8 +137,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['process_order'])) {
         try {
           $studentId = $customer && $loyaltyType === ROLE_STUDENT ? $customerId : null;
           $facultyId = $customer && $loyaltyType === ROLE_FACULTY ? $customerId : null;
-          $db->prepare("INSERT INTO orders (order_number,order_type,status,walkin_prep_status,cashier_id,student_id,faculty_id,total_amount) VALUES (?,?,?,?,?,?,?,?)")
-            ->execute([$orderNo, ORDER_WALKIN, STATUS_CLAIMED, 'preparing', currentUserId(), $studentId, $facultyId, $total]);
+          $db->prepare("INSERT INTO orders (order_number,order_type,status,walkin_prep_status,cashier_id,student_id,faculty_id,total_amount,subtotal_amount,vat_amount,vat_exemption_amount,discount_type,discount_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            ->execute([$orderNo, ORDER_WALKIN, STATUS_CLAIMED, 'preparing', currentUserId(), $studentId, $facultyId, $total, $subtotalAmount, $vatAmount, $vatExemption, $discountType, $discountAmount]);
           break; // success
         } catch (\PDOException $e) {
           if ($e->getCode() === '23000' && $attempt < $maxAttempts) {
@@ -205,9 +205,9 @@ $allProducts = $db->query(
            c.parent_id AS cat_parent, cp.id AS group_id,
            COALESCE(prs.total_sold, 0) AS total_sold,
            CASE WHEN EXISTS (
-               SELECT 1 FROM product_addons pa 
-               JOIN addons a ON pa.addon_id = a.id 
-               WHERE pa.product_id = p.id AND a.status = 'active'
+               SELECT 1 FROM addons a
+               WHERE a.status = 'active' AND a.archived_at IS NULL
+                 AND EXISTS (SELECT 1 FROM addon_ingredients ai WHERE ai.addon_id = a.id)
            ) THEN 1 ELSE 0 END AS has_addons,
            EXISTS (SELECT 1 FROM product_ingredients pi WHERE pi.product_id = p.id) AS has_inventory
    FROM products p
@@ -1067,6 +1067,28 @@ layoutHeader('Walk-in POS', '');
     text-overflow: ellipsis;
   }
 
+  .pos-item-addons {
+    display: grid;
+    gap: 3px;
+    margin: 2px 0;
+  }
+
+  .pos-item-addon {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    color: var(--primary-color);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .pos-item-addon i {
+    margin-top: 2px;
+    font-size: 0.65rem;
+    flex: 0 0 auto;
+  }
+
   .pos-item-unit-price {
     font-size: 0.8rem;
     font-weight: 600;
@@ -1722,7 +1744,13 @@ layoutHeader('Walk-in POS', '');
   .walkin-prep-ticket-main { min-width:0; }
   .walkin-prep-ticket-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; font-weight:800; }
   .walkin-prep-elapsed { color:var(--text-muted); font-size:11px; font-weight:600; }
-  .walkin-prep-items { margin-top:4px; color:var(--text-secondary); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+  .walkin-prep-items { display:grid; gap:7px; margin-top:8px; color:var(--text-secondary); font-size:12px; line-height:1.4; }
+  .walkin-prep-item { min-width:0; }
+  .walkin-prep-item + .walkin-prep-item { padding-top:7px; border-top:1px solid var(--border-color); }
+  .walkin-prep-item-name { color:var(--text-color); font-size:12px; font-weight:800; overflow-wrap:anywhere; }
+  .walkin-prep-item-options { margin:2px 0 0 14px; color:var(--text-muted); font-size:11px; overflow-wrap:anywhere; }
+  .walkin-prep-addons { display:grid; gap:2px; margin:3px 0 0 14px; }
+  .walkin-prep-addon { color:var(--primary-color); font-size:11px; font-weight:700; overflow-wrap:anywhere; }
   .walkin-prep-ticket-total { margin-top:3px; color:var(--text-muted); font-size:11px; }
   .walkin-prep-complete { white-space:nowrap; }
   .walkin-prep-empty { padding:14px 16px; color:var(--text-muted); font-size:12px; }
@@ -1905,6 +1933,10 @@ layoutHeader('Walk-in POS', '');
         <div class="pos-totals-line">
           <span class="lbl">VAT (12%, incl.)</span>
           <span class="val" id="tot-vat">₱0.00</span>
+        </div>
+        <div class="pos-totals-line" id="tot-vat-exemption-row" style="display:none">
+          <span class="lbl">VAT exemption</span>
+          <span class="val discount" id="tot-vat-exemption">−₱0.00</span>
         </div>
         <div class="pos-totals-line" id="tot-discount-row" style="display:none">
           <span class="lbl" id="tot-discount-lbl">Discount (20%)</span>
@@ -2160,7 +2192,35 @@ layoutHeader('Walk-in POS', '');
       title.append(number, elapsed);
       const items = document.createElement('div');
       items.className = 'walkin-prep-items';
-      items.textContent = order.items || 'Items unavailable';
+      (Array.isArray(order.items) ? order.items : []).forEach(item => {
+        const line = document.createElement('div');
+        line.className = 'walkin-prep-item';
+        const name = document.createElement('div');
+        name.className = 'walkin-prep-item-name';
+        name.textContent = `${Number(item.quantity || 0)}× ${item.name || 'Item'}`;
+        line.appendChild(name);
+        if (item.customization) {
+          const options = document.createElement('div');
+          options.className = 'walkin-prep-item-options';
+          options.textContent = item.customization;
+          line.appendChild(options);
+        }
+        if (Array.isArray(item.addons) && item.addons.length) {
+          const addons = document.createElement('div');
+          addons.className = 'walkin-prep-addons';
+          item.addons.forEach(addon => {
+            const detail = document.createElement('div');
+            detail.className = 'walkin-prep-addon';
+            const amount = Number(addon.measurement_amount || 0) * Number(addon.quantity_per_product || 1);
+            const formattedAmount = amount.toLocaleString(undefined, {maximumFractionDigits: 3});
+            detail.textContent = `+ ${addon.name} · ${formattedAmount} ${addon.unit} per drink`;
+            addons.appendChild(detail);
+          });
+          line.appendChild(addons);
+        }
+        items.appendChild(line);
+      });
+      if (!items.childElementCount) items.textContent = 'Items unavailable';
       const total = document.createElement('div');
       total.className = 'walkin-prep-ticket-total';
       total.textContent = `Paid · ₱${Number(order.total_amount || 0).toFixed(2)}`;
@@ -2265,10 +2325,12 @@ layoutHeader('Walk-in POS', '');
   }
 
   function getFinancials(subtotal) {
-    const vat = Math.round(subtotal * 12 / 112 * 100) / 100;
-    const vatExcl = Math.round((subtotal - vat) * 100) / 100;
+    const includedVat = Math.round(subtotal * 12 / 112 * 100) / 100;
+    const vatExemption = _discountType !== 'none' ? includedVat : 0;
+    const vat = _discountType !== 'none' ? 0 : includedVat;
+    const vatExcl = Math.round((subtotal - includedVat) * 100) / 100;
     const discount = _discountType !== 'none' ? Math.round(vatExcl * 0.20 * 100) / 100 : 0;
-    const afterPrivilege = Math.round((subtotal - discount) * 100) / 100;
+    const afterPrivilege = Math.round((subtotal - vatExemption - discount) * 100) / 100;
     const redeemBox = document.getElementById('pos-redeem-points');
     const generalBox = document.getElementById('pos-redeem-general');
     const rewardProductId = Number(document.getElementById('pos-loyalty-reward-product')?.value || 0);
@@ -2287,6 +2349,7 @@ layoutHeader('Walk-in POS', '');
     return {
       subtotal,
       vat,
+      vatExemption,
       discount,
       loyaltyPoints,
       loyaltyDiscount,
@@ -2621,12 +2684,18 @@ layoutHeader('Walk-in POS', '');
         '<img src="' + posImg + '" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">' :
         '<span class="pos-item-thumb-icon"><i class="fa-solid fa-mug-hot"></i></span>';
       const noteHtml = item.note ? '<div class="pos-item-note">' + e(item.note) + '</div>' : '';
+      const addonsHtml = (item.addonDetails || []).length ?
+        '<div class="pos-item-addons" aria-label="Selected add-ons">' + item.addonDetails.map(addon => {
+          const amount = Number(addon.measurementAmount || 0).toLocaleString(undefined, {maximumFractionDigits: 3});
+          return '<div class="pos-item-addon"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>' + e(addon.name) + ' · ' + e(amount) + ' ' + e(addon.unit) + ' per drink</span></div>';
+        }).join('') + '</div>' : '';
 
       html +=
         '<div class="pos-item" id="posrow-' + key + '">' +
         '<div class="pos-item-thumb">' + thumbHtml + '</div>' +
         '<div class="pos-item-main">' +
         '<div class="pos-item-name">' + e(item.name) + '</div>' + noteHtml +
+        addonsHtml +
         '<div class="pos-item-unit-price">₱' + item.price.toFixed(2) + ' each</div>' +
         '<div class="pos-item-stepper">' +
         '<button type="button" class="pos-qty-btn minus" aria-label="Decrease quantity" ' + (item.qty <= 1 ? 'disabled' : '') + ' onclick="updateQty(\'' + key + '\',-1)">−</button>' +
@@ -2665,7 +2734,7 @@ layoutHeader('Walk-in POS', '');
     let fin = getFinancials(getSubtotal());
     const generalCheckbox = document.getElementById('pos-redeem-general');
     const generalHint = document.getElementById('pos-general-redemption-hint');
-    const beforePoints = Math.round((fin.subtotal - fin.discount) * 100) / 100;
+    const beforePoints = Math.round((fin.subtotal - fin.vatExemption - fin.discount) * 100) / 100;
     const generalBlocks = Math.min(Math.floor(Number(_loyaltyCustomer?.balance || 0) / Number(POS_LOYALTY_REDEMPTION_RULES.points_step)), Math.floor((beforePoints + 0.001) / Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount)));
     generalCheckbox.disabled = !_loyaltyCustomer || generalBlocks < 1;
     if (generalCheckbox.checked && generalBlocks < 1) {
@@ -2697,6 +2766,9 @@ layoutHeader('Walk-in POS', '');
     document.getElementById('pos-totals-block').style.display = '';
     document.getElementById('tot-subtotal').textContent = '₱' + fin.subtotal.toFixed(2);
     document.getElementById('tot-vat').textContent = '₱' + fin.vat.toFixed(2);
+    const vatExemptionRow = document.getElementById('tot-vat-exemption-row');
+    vatExemptionRow.style.display = fin.vatExemption > 0 ? '' : 'none';
+    document.getElementById('tot-vat-exemption').textContent = '−₱' + fin.vatExemption.toFixed(2);
 
     const discRow = document.getElementById('tot-discount-row');
     if (fin.discount > 0) {
@@ -2909,6 +2981,7 @@ layoutHeader('Walk-in POS', '');
       size: item.size || '',
       sugar: item.sugar || '',
       addon_ids: item.addonIds || [],
+      addon_quantities: item.addonQuantities || {},
       note: item.customNote || ''
     }));
 
@@ -3284,13 +3357,13 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-addon-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
     align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-3);
-    border: 1.5px solid var(--border-color);
-    border-radius: var(--radius-xs);
-    cursor: pointer;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
     transition: all var(--transition-fast);
   }
 
@@ -3300,15 +3373,21 @@ layoutHeader('Walk-in POS', '');
     background: var(--primary-subtle);
   }
 
+  .pm-addon-select:focus-visible {
+    outline:3px solid color-mix(in srgb,var(--primary-color) 28%,transparent);
+    outline-offset:2px;
+    border-radius:var(--radius-sm);
+  }
+
   .pm-addon-row input {
     display: none;
   }
 
   .pm-addon-check {
-    width: 21px;
-    height: 21px;
-    border-radius: 4px;
-    border: 2px solid var(--border-color);
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    border: 1.5px solid var(--border-color);
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -3326,9 +3405,25 @@ layoutHeader('Walk-in POS', '');
 
   .pm-addon-name {
     flex: 1;
-    font-size: 0.9rem;
-    font-weight: 600;
+    display:flex;
+    flex-direction:column;
+    gap:3px;
+    min-width:0;
     color: var(--text-color);
+  }
+
+  .pm-addon-name strong { font-size:.88rem; font-weight:700; line-height:1.25; }
+  .pm-addon-meta { color:var(--text-muted); font-size:.74rem; font-weight:500; line-height:1.35; }
+  .pm-addon-select { display:flex; align-items:center; gap:10px; width:100%; min-width:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .pm-addon-qty { display:inline-flex; align-items:center; gap:4px; flex:none; padding:3px; border:1px solid var(--border-color); border-radius:11px; background:var(--surface-color); box-shadow:var(--shadow-xs); }
+  .pm-addon-qty-label { padding:0 4px 0 6px; color:var(--text-muted); font-size:.66rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+  .pm-addon-qty button { display:grid; place-items:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; background:var(--surface-raised); color:var(--text-color); font-size:1.15rem; line-height:1; cursor:pointer; transition:background-color .15s ease,color .15s ease; }
+  .pm-addon-qty button:hover { background:var(--primary-subtle); color:var(--primary-color); }
+  .pm-addon-qty b { min-width:22px; color:var(--text-color); font-size:.9rem; font-variant-numeric:tabular-nums; text-align:center; }
+
+  @media(max-width:480px) {
+    .pm-addon-row { grid-template-columns:minmax(0,1fr); gap:8px; }
+    .pm-addon-qty { justify-self:start; margin-left:32px; }
   }
 
   .pm-addon-price {
@@ -3366,13 +3461,24 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-footer {
-    padding: var(--space-3) var(--space-5) var(--space-4);
+    padding: 12px 20px 16px;
     border-top: 1px solid var(--border-color);
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
     flex-shrink: 0;
+    background: var(--surface-color);
   }
+
+  .pm-footer-main { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
+  .pm-footer-actions { display:grid; min-width:0; gap:8px; }
+  .pm-split-help { display:block; padding:0; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
+  .pm-combination-help { max-width:62ch; }
+  .pm-split-btn { width:100%; min-height:40px; padding:8px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-color); color:var(--text-secondary); font:inherit; font-size:.8rem; font-weight:700; line-height:1.25; cursor:pointer; transition:background-color .15s ease,border-color .15s ease,color .15s ease; }
+  .pm-split-btn:hover:not(:disabled) { border-color:var(--primary-color); background:var(--primary-subtle); color:var(--primary-color); }
+  .pm-split-btn:disabled { cursor:not-allowed; opacity:.5; }
+  .pm-split-btn[hidden],.pm-split-help[hidden],#pm-add-another-btn[hidden] { display:none !important; }
 
   .pm-qty-ctrl {
     display: flex;
@@ -3436,7 +3542,8 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-add-btn {
-    flex: 1;
+    width:100%;
+    min-width:0;
     height: 48px;
     background: var(--primary-color);
     color: var(--text-on-primary);
@@ -3463,6 +3570,13 @@ layoutHeader('Walk-in POS', '');
     flex-direction: column;
     align-items: flex-end;
     line-height: 1.2;
+  }
+
+  @media(max-width:520px) {
+    .pm-footer { padding:10px 14px 14px; gap:8px; }
+    .pm-footer-main { grid-template-columns:1fr; gap:8px; }
+    .pm-qty-ctrl { justify-content:center; }
+    .pm-combination-help { max-width:none; }
   }
 
   .pm-unit-lbl {
@@ -3514,7 +3628,7 @@ layoutHeader('Walk-in POS', '');
       </div>
       <div id="pm-section-addons">
         <div class="pm-section-label">Add-ons</div>
-        <div style="font-size:11px;color:var(--text-muted);margin:-5px 0 8px">Add-on prices apply per item and are multiplied by the line quantity.</div>
+        <div style="font-size:11px;color:var(--text-muted);margin:-5px 0 8px">Choose any add-ons to include with this group.</div>
         <div id="pm-addons-container">
           <div class="pm-no-addons">No add-ons available.</div>
         </div>
@@ -3525,18 +3639,26 @@ layoutHeader('Walk-in POS', '');
       </div>
     </div>
     <div class="pm-footer">
-      <div class="pm-qty-ctrl">
-        <button type="button" class="pm-qty-btn minus" id="pm-qty-minus" aria-label="Decrease quantity" onclick="posChangeQty(-1)">−</button>
-        <input type="number" id="pm-qty" class="pm-qty-num" aria-label="Quantity to add" value="1" min="1" max="99" step="1" inputmode="numeric" oninput="posRecalc()" onclick="this.select()">
-        <button type="button" class="pm-qty-btn plus" id="pm-qty-plus" aria-label="Increase quantity" onclick="posChangeQty(1)">+</button>
-      </div>
-      <button class="pm-add-btn" id="pm-add-btn" onclick="posAddToCart()">
-        <i class="fa-solid fa-cart-plus" id="pm-add-icon"></i> <span id="pm-add-label">Add to Order</span>
-        <div class="pm-price-col">
-          <span class="pm-unit-lbl">each <span id="pm-unit"></span></span>
-          <span class="pm-total-lbl" id="pm-total"></span>
+      <small class="pm-split-help pm-combination-help" id="pm-combination-help">These options apply to every drink in this group. Add this group to the order, then choose different options for another group.</small>
+      <div class="pm-footer-main">
+        <div class="pm-qty-ctrl">
+          <button type="button" class="pm-qty-btn minus" id="pm-qty-minus" aria-label="Decrease quantity" onclick="posChangeQty(-1)">−</button>
+          <input type="number" id="pm-qty" class="pm-qty-num" aria-label="Quantity to add" value="1" min="1" max="99" step="1" inputmode="numeric" oninput="posRecalc()" onclick="this.select()">
+          <button type="button" class="pm-qty-btn plus" id="pm-qty-plus" aria-label="Increase quantity" onclick="posChangeQty(1)">+</button>
         </div>
-      </button>
+      <div class="pm-footer-actions">
+        <small class="pm-split-help" id="pm-split-help" hidden>Split moves this quantity to a new line; the remaining drinks keep their current options.</small>
+        <button type="button" class="pm-split-btn" id="pm-split-btn" onclick="posAddToCart(true)" hidden>Split selected quantity into separate line</button>
+        <button type="button" class="pm-split-btn" id="pm-add-another-btn" onclick="posAddToCart(false,true)"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Add this group &amp; customize another</button>
+        <button class="pm-add-btn" id="pm-add-btn" onclick="posAddToCart()">
+          <i class="fa-solid fa-cart-plus" id="pm-add-icon"></i> <span id="pm-add-label">Add to Order</span>
+          <div class="pm-price-col">
+            <span class="pm-unit-lbl">each <span id="pm-unit"></span></span>
+            <span class="pm-total-lbl" id="pm-total"></span>
+          </div>
+        </button>
+      </div>
+      </div>
     </div>
   </div>
 </div>
@@ -3546,6 +3668,7 @@ layoutHeader('Walk-in POS', '');
   const POS_SUGAR = ['Full Sugar', 'Less Sugar', '50% Sugar', 'No Sugar'];
 
   let _posStockRequest = 0;
+  let _posSplitSequence = 0;
   let _pos = {
     id: null,
     name: null,
@@ -3572,6 +3695,7 @@ layoutHeader('Walk-in POS', '');
       hasSugar: !!hasSugar,
       hasAddons: !!hasAddons,
       addons: [],
+      addonQuantities: existingItem ? {...(existingItem.addonQuantities || {})} : {},
       editKey: existingItem ? editKey : null,
       selectedAddonIds: existingItem ? [...(existingItem.addonIds || [])].map(Number) : [],
       stockEstimate: null,
@@ -3589,6 +3713,11 @@ layoutHeader('Walk-in POS', '');
     document.getElementById('pm-mode-label').textContent = existingItem ? 'Edit order item' : 'Customize order';
     document.getElementById('pm-add-label').textContent = existingItem ? 'Save Changes' : 'Add to Order';
     document.getElementById('pm-add-icon').className = existingItem ? 'fa-solid fa-check' : 'fa-solid fa-cart-plus';
+    document.getElementById('pm-add-another-btn').hidden = !!existingItem;
+    document.getElementById('pm-combination-help').hidden = !!existingItem;
+    const splitAllowed = !!existingItem && Number(existingItem.qty) > 1;
+    document.getElementById('pm-split-btn').hidden = !splitAllowed;
+    document.getElementById('pm-split-help').hidden = !splitAllowed;
 
     const imgEl = document.getElementById('pm-img');
     const iconEl = document.getElementById('pm-icon');
@@ -3644,17 +3773,36 @@ layoutHeader('Walk-in POS', '');
       container.innerHTML = '<div class="pm-no-addons">No add-ons available for this product.</div>';
       return;
     }
-    let html = '<div class="pm-addon-grid">';
-    addons.forEach(addon => {
-      html += `<label class="pm-addon-row">
-        <input type="checkbox" class="pm-addon-cb" data-id="${addon.id}" data-name="${e(addon.name)}" data-price="${addon.price}" ${_pos.selectedAddonIds.includes(Number(addon.id)) ? 'checked' : ''} onchange="posRecalc();posUpdateStockEstimate()">
-        <div class="pm-addon-check"><i class="fa-solid fa-check"></i></div>
-        <span class="pm-addon-name">${e(addon.name)}</span>
-        <span class="pm-addon-price">+₱${parseFloat(addon.price).toFixed(2)} / item</span>
-      </label>`;
-    });
-    html += '</div>';
-    container.innerHTML = html;
+    _pos.selectedAddonIds.forEach(id => { if (!_pos.addonQuantities[id]) _pos.addonQuantities[id] = 1; });
+    const draw = group => group.map(addon => {
+      const id = Number(addon.id), selected = _pos.selectedAddonIds.includes(id), count = Number(_pos.addonQuantities[id] || 1);
+      const measurement = `${Number(addon.default_quantity || 1).toLocaleString(undefined,{maximumFractionDigits:3})} ${e(addon.measurement_unit || 'serving')}`;
+      return `<div class="pm-addon-row"><input type="checkbox" class="pm-addon-cb" data-id="${id}" ${selected?'checked':''} tabindex="-1" aria-hidden="true"><button type="button" class="pm-addon-select" data-addon-select="${id}" role="checkbox" aria-checked="${selected?'true':'false'}" aria-label="Select ${e(addon.name)}, ₱${Number(addon.price).toFixed(2)} each" onclick="posToggleAddonAndRefocus(${id})"><span class="pm-addon-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span><span class="pm-addon-name"><strong>${e(addon.name)}</strong>${addon.description?`<small class="pm-addon-meta">${e(addon.description)}</small>`:''}<small class="pm-addon-meta">${measurement} · ₱${Number(addon.price).toFixed(2)} each</small></span></button>${selected ? `<span class="pm-addon-qty" role="group" aria-label="Quantity of ${e(addon.name)}"><span class="pm-addon-qty-label">Qty</span><button type="button" data-addon-qty-btn="${id}-minus" onclick="posChangeAddonQtyAndRefocus(${id},-1)" aria-label="Remove one ${e(addon.name)}">−</button><b aria-live="polite">${count}</b><button type="button" data-addon-qty-btn="${id}-plus" onclick="posChangeAddonQtyAndRefocus(${id},1)" aria-label="Add one ${e(addon.name)}">+</button></span>` : ''}</div>`;
+    }).join('');
+    const recommended = addons.filter(a => a.is_recommended), explore = addons.filter(a => !a.is_recommended);
+    container.innerHTML = (recommended.length ? `<strong class="pm-section-label">⭐ Recommended Add-ons</strong>${draw(recommended)}` : '') + (explore.length ? `<strong class="pm-section-label" style="display:block;margin-top:12px">Explore More Add-ons</strong>${draw(explore)}` : '');
+  }
+
+  function posToggleAddon(id) {
+    const index = _pos.selectedAddonIds.indexOf(Number(id));
+    if (index < 0) { _pos.selectedAddonIds.push(Number(id)); _pos.addonQuantities[id] = 1; }
+    else { _pos.selectedAddonIds.splice(index, 1); delete _pos.addonQuantities[id]; }
+    renderAddonsList(_pos.addons); posRecalc(); posUpdateStockEstimate();
+  }
+
+  function posToggleAddonAndRefocus(id) {
+    posToggleAddon(id);
+    document.querySelector(`[data-addon-select="${id}"]`)?.focus({preventScroll: true});
+  }
+
+  function posChangeAddonQtyAndRefocus(id, delta) {
+    posChangeAddonQty(id, delta);
+    document.querySelector(`[data-addon-qty-btn="${id}-${delta < 0 ? 'minus' : 'plus'}"]`)?.focus({preventScroll: true});
+  }
+
+  function posChangeAddonQty(id, delta) {
+    _pos.addonQuantities[id] = Math.max(1, Math.min(20, Number(_pos.addonQuantities[id] || 1) + delta));
+    renderAddonsList(_pos.addons); posRecalc(); posUpdateStockEstimate();
   }
 
   function posCurrentProductQty() {
@@ -3670,6 +3818,40 @@ layoutHeader('Walk-in POS', '');
     const max = posModalMaxQty();
     input.value = Math.max(1, Math.min(max || 1, (parseInt(input.value, 10) || 1) + delta));
     posRecalc();
+  }
+
+  function posCartLineKey(productId, size, sugar, addonLabels, notes) {
+    const parts = [productId];
+    if (size) parts.push(size);
+    if (sugar) parts.push(sugar);
+    if (addonLabels.length) parts.push(addonLabels.join(','));
+    if (notes) parts.push(notes.toLocaleLowerCase());
+    if (!size && !sugar && !addonLabels.length) parts.push('plain');
+    return parts.join('|');
+  }
+
+  function posUniqueSplitLineKey(baseKey) {
+    let candidate;
+    do {
+      _posSplitSequence++;
+      candidate = `${baseKey}|split-${Date.now().toString(36)}-${_posSplitSequence}`;
+    } while (Object.prototype.hasOwnProperty.call(cart, candidate));
+    return candidate;
+  }
+
+  function posCurrentCartLineKey() {
+    const sizeIndex = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
+    const sugarIndex = [...document.querySelectorAll('.pm-sugar-btn')].findIndex(button => button.classList.contains('active'));
+    const size = _pos.hasSizes ? (POS_SIZES[sizeIndex]?.label ?? 'Medium') : null;
+    const sugar = _pos.hasSugar ? (POS_SUGAR[sugarIndex] ?? 'Full Sugar') : null;
+    const addonLabels = [];
+    document.querySelectorAll('.pm-addon-cb:checked').forEach(checkbox => {
+      const addon = _pos.addons.find(item => Number(item.id) === Number(checkbox.dataset.id));
+      const quantity = Number(_pos.addonQuantities[checkbox.dataset.id] || 1);
+      addonLabels.push(`${addon?.name || ''} ${quantity} ${addon?.measurement_unit || 'serving'}`);
+    });
+    const notes = document.getElementById('pm-notes').value.trim();
+    return posCartLineKey(_pos.id, size, sugar, addonLabels, notes);
   }
 
   async function posUpdateStockEstimate() {
@@ -3693,7 +3875,7 @@ layoutHeader('Walk-in POS', '');
       const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
       if (POS_SIZES[sizeIdx]?.label) params.set('size_label', POS_SIZES[sizeIdx].label);
     }
-    document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => params.append('addon_ids[]', cb.dataset.id));
+    document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => { params.append('addon_ids[]', cb.dataset.id); params.append(`addon_quantities[${cb.dataset.id}]`, _pos.addonQuantities[cb.dataset.id] || 1); });
     try {
       const response = await fetch(`${POS_APP_URL}/api/product-stock-estimate.php?${params.toString()}`);
       const result = await response.json();
@@ -3760,7 +3942,7 @@ layoutHeader('Walk-in POS', '');
     });
     let addonTotal = 0;
     if (_pos.hasAddons && _pos.addons.length > 0)
-      document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => addonTotal += parseFloat(cb.dataset.price));
+      document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => { const addon = _pos.addons.find(a => Number(a.id) === Number(cb.dataset.id)); addonTotal += Number(addon?.price || 0) * Number(_pos.addonQuantities[cb.dataset.id] || 1); });
     const unitPrice = _pos.basePrice + sizeAdj + addonTotal;
     const qtyInput = document.getElementById('pm-qty');
     const qty = Math.max(1, Math.min(posModalMaxQty() || 1, parseInt(qtyInput.value) || 1));
@@ -3771,9 +3953,25 @@ layoutHeader('Walk-in POS', '');
     document.getElementById('pm-qty-plus').disabled = _pos.stockLoading || qty >= posModalMaxQty();
     document.getElementById('pm-qty-minus').disabled = qty <= 1;
     document.getElementById('pm-add-btn').disabled = _pos.stockLoading || _pos.maxToAdd === 0 || qty > posModalMaxQty();
+    document.getElementById('pm-add-another-btn').disabled = _pos.stockLoading || _pos.maxToAdd === 0 || qty > posModalMaxQty();
+    const splitButton = document.getElementById('pm-split-btn');
+    const originalLine = _pos.editKey ? cart[_pos.editKey] : null;
+    const primaryLabel = document.getElementById('pm-add-label');
+    const originalBaseKey = originalLine?.lineBaseKey || _pos.editKey;
+    const willAutoSplit = !!originalLine && qty < Number(originalLine.qty) && posCurrentCartLineKey() !== originalBaseKey;
+    if (primaryLabel && _pos.editKey) {
+      primaryLabel.textContent = willAutoSplit ? `Split ${qty} from ${originalLine.qty}` : 'Save Changes';
+    }
+    if (splitButton && !splitButton.hidden) {
+      splitButton.disabled = _pos.stockLoading || !originalLine || qty >= Number(originalLine.qty) || qty > posModalMaxQty();
+      splitButton.textContent = `Split ${qty} drink${qty === 1 ? '' : 's'} into separate line`;
+      splitButton.title = originalLine && qty >= Number(originalLine.qty)
+        ? 'Set a quantity smaller than the existing line to split off part of it.'
+        : '';
+    }
   }
 
-  function posAddToCart() {
+  function posAddToCart(splitSelectedQuantity = false, addAnother = false) {
     const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(b => b.classList.contains('active'));
     const sugarIdx = [...document.querySelectorAll('.pm-sugar-btn')].findIndex(b => b.classList.contains('active'));
     const size = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.label ?? 'Medium') : null;
@@ -3781,31 +3979,49 @@ layoutHeader('Walk-in POS', '');
     const sugar = _pos.hasSugar ? (POS_SUGAR[sugarIdx] ?? 'Full Sugar') : null;
     const qty = Math.max(1, parseInt(document.getElementById('pm-qty').value) || 1);
     if (_pos.stockLoading || _pos.maxToAdd === 0 || (_pos.maxToAdd !== null && qty > _pos.maxToAdd)) return;
+    const originalLine = _pos.editKey ? cart[_pos.editKey] : null;
+    if (splitSelectedQuantity && (!originalLine || qty >= Number(originalLine.qty))) return;
     const notes = document.getElementById('pm-notes').value.trim();
 
     const chosenAddons = [];
     const chosenAddonIds = [];
+    const addonDetails = [];
     let addonTotal = 0;
+    let invalidAddonPrice = false;
     if (_pos.hasAddons && _pos.addons.length > 0) {
       document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => {
-        chosenAddons.push(cb.dataset.name);
+        const addon = _pos.addons.find(a => Number(a.id) === Number(cb.dataset.id));
+        const addonQty = Number(_pos.addonQuantities[cb.dataset.id] || 1);
+        const addonPrice = Number(addon?.price);
+        if (!addon || !Number.isFinite(addonPrice) || addonPrice < 0) {
+          invalidAddonPrice = true;
+          return;
+        }
+        chosenAddons.push(`${addon?.name || ''} ${addonQty} ${addon?.measurement_unit || 'serving'}`);
         chosenAddonIds.push(parseInt(cb.dataset.id, 10));
-        addonTotal += parseFloat(cb.dataset.price);
+        addonDetails.push({
+          name: addon.name,
+          measurementAmount: Number(addon.default_quantity || 1) * addonQty,
+          unit: addon.measurement_unit || 'serving'
+        });
+        addonTotal += addonPrice * addonQty;
       });
+    }
+    if (invalidAddonPrice) {
+      if (typeof window.showToast === 'function') showToast('warning', 'A selected add-on price is unavailable. Remove it and try again.');
+      return;
     }
 
     const finalPrice = _pos.basePrice + sizeAdj + addonTotal;
-    const keyParts = [_pos.id];
-    if (size) keyParts.push(size);
-    if (sugar) keyParts.push(sugar);
-    if (chosenAddons.length) keyParts.push(chosenAddons.join(','));
-    if (!size && !sugar && !chosenAddons.length) keyParts.push('plain');
-    const key = keyParts.join('|');
+    const key = posCartLineKey(_pos.id, size, sugar, chosenAddons, notes);
+    const originalBaseKey = originalLine?.lineBaseKey || _pos.editKey;
+    const shouldSplit = splitSelectedQuantity || (!!originalLine && qty < Number(originalLine.qty) && key !== originalBaseKey);
+    if (shouldSplit && (!originalLine || qty >= Number(originalLine.qty))) return;
+    const targetKey = shouldSplit ? posUniqueSplitLineKey(key) : key;
 
     const noteParts = [];
     if (size) noteParts.push(size);
     if (sugar) noteParts.push(sugar);
-    if (chosenAddons.length) noteParts.push(chosenAddons.map(a => '+' + a).join(', '));
     if (notes) noteParts.push('"' + notes + '"');
     const note = noteParts.join(' · ');
 
@@ -3818,10 +4034,19 @@ layoutHeader('Walk-in POS', '');
       size,
       sugar,
       addonIds: chosenAddonIds,
+      addonQuantities: {..._pos.addonQuantities},
+      addonDetails,
+      lineBaseKey: key,
       stockMax: _pos.stockEstimate?.tracked ? Number(_pos.stockEstimate.max_quantity) : null,
       qty
     };
-    if (_pos.editKey) {
+    if (shouldSplit) {
+      originalLine.qty -= qty;
+      cart[targetKey] = updatedItem;
+      if (typeof window.showToast === 'function') {
+        showToast('success', `${qty} drink${qty === 1 ? '' : 's'} split into a separate cart line. ${originalLine.qty} remain with the previous options.`);
+      }
+    } else if (_pos.editKey) {
       if (!cart[_pos.editKey]) {
         if (typeof window.showToast === 'function') showToast('warning', 'This cart item is no longer available to edit.');
         closePosModal();
@@ -3836,6 +4061,15 @@ layoutHeader('Walk-in POS', '');
       cart[key] = updatedItem;
     }
 
+    const nextCombination = addAnother && !_pos.editKey ? {
+      id: _pos.id,
+      name: _pos.name,
+      basePrice: _pos.basePrice,
+      imgPath: _pos.imgPath,
+      hasSizes: _pos.hasSizes,
+      hasSugar: _pos.hasSugar,
+      hasAddons: _pos.hasAddons
+    } : null;
     const card = document.getElementById('pcard-' + _pos.id);
     if (card) {
       card.style.transition = 'transform 0.12s';
@@ -3847,6 +4081,10 @@ layoutHeader('Walk-in POS', '');
 
     renderCart();
     closePosModal();
+    if (nextCombination) {
+      if (typeof window.showToast === 'function') showToast('success', 'Added. Choose options for the next group.');
+      openPosModal(nextCombination.id, nextCombination.name, nextCombination.basePrice, nextCombination.imgPath, nextCombination.hasSizes, nextCombination.hasSugar, nextCombination.hasAddons);
+    }
   }
 </script>
 

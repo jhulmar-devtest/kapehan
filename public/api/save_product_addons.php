@@ -61,9 +61,9 @@ try {
 
   // Insert new assignments
   if (!empty($addonIds)) {
-    $stmt = $db->prepare("INSERT INTO product_addons (product_id, addon_id) VALUES (?, ?)");
-    foreach ($addonIds as $addonId) {
-      $stmt->execute([$productId, $addonId]);
+    $stmt = $db->prepare("INSERT INTO product_addons (product_id, addon_id, is_recommended, is_available, default_quantity, sort_order) SELECT ?, id, 1, 1, default_quantity, ? FROM addons WHERE id = ?");
+    foreach (array_values($addonIds) as $sortOrder => $addonId) {
+      $stmt->execute([$productId, $sortOrder, $addonId]);
     }
   }
 

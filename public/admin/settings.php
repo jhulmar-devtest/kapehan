@@ -16,11 +16,29 @@ $db = Database::getInstance();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
   verifyCsrf();
+  $storeOpenTime = is_string($_POST['store_open_time'] ?? null) ? trim($_POST['store_open_time']) : '';
+  $storeCloseTime = is_string($_POST['store_close_time'] ?? null) ? trim($_POST['store_close_time']) : '';
+  $slotInterval = filter_var($_POST['pickup_slot_interval_minutes'] ?? null, FILTER_VALIDATE_INT);
+  $slotCapacity = filter_var($_POST['pickup_slot_capacity'] ?? null, FILTER_VALIDATE_INT);
+  if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeOpenTime)
+      || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeCloseTime)
+      || $storeCloseTime <= $storeOpenTime) {
+    flash('global', 'Enter valid same-day store hours. Closing time must be later than opening time.', 'error');
+    redirect(APP_URL . '/admin/settings.php');
+  }
+  if ($slotInterval === false || $slotInterval < 5 || $slotInterval % 5 !== 0) {
+    flash('global', 'Pickup slot length must be a whole number of minutes in increments of 5, with a minimum of 5.', 'error');
+    redirect(APP_URL . '/admin/settings.php');
+  }
+  if ($slotCapacity === false || $slotCapacity < 1) {
+    flash('global', 'Pickup slot capacity must be a whole number of at least 1.', 'error');
+    redirect(APP_URL . '/admin/settings.php');
+  }
   $fields = [
-    'store_open_time'              => $_POST['store_open_time'] ?? '07:00',
-    'store_close_time'             => $_POST['store_close_time'] ?? '20:00',
-    'pickup_slot_interval_minutes' => (string) max(5, (int) ($_POST['pickup_slot_interval_minutes'] ?? 15)),
-    'pickup_slot_capacity'         => (string) max(1, (int) ($_POST['pickup_slot_capacity'] ?? 6)),
+    'store_open_time'              => $storeOpenTime,
+    'store_close_time'             => $storeCloseTime,
+    'pickup_slot_interval_minutes' => (string) $slotInterval,
+    'pickup_slot_capacity'         => (string) $slotCapacity,
     'asap_order_quantity_limit'    => (string) max(1, min(99, (int) ($_POST['asap_order_quantity_limit'] ?? 8))),
     'asap_preparation_workload_limit' => (string) max(1, min(99, (int) ($_POST['asap_preparation_workload_limit'] ?? 8))),
     'online_ordering_enabled'      => ($_POST['online_ordering_enabled'] ?? '0') === '1' ? '1' : '0',

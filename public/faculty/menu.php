@@ -2,6 +2,8 @@
 require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/inventory.php';
 requireRole(ROLE_FACULTY);
+// Keep the legacy route working while sharing the unified role-aware menu.
+redirect(APP_URL . '/menu.php');
 $db = Database::getInstance();
 $onlineOrderingOpen = onlineOrderingEnabled();
 
@@ -1073,12 +1075,16 @@ layoutHeader('Order Now', '');
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    width: 100%;
     padding: var(--space-3);
     border: 1.5px solid var(--border-color);
     border-radius: var(--radius-sm);
     cursor: pointer;
     transition: all var(--transition-fast);
-    background: var(--surface-color)
+    background: var(--surface-color);
+    color: var(--text-color);
+    font: inherit;
+    text-align: left
   }
 
   .cm-addon-row:hover {
@@ -1086,9 +1092,7 @@ layoutHeader('Order Now', '');
     background: var(--primary-subtle)
   }
 
-  .cm-addon-row input[type=checkbox] {
-    display: none
-  }
+  .cm-addon-row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px }
 
   .cm-addon-check {
     width: 22px;
@@ -1104,12 +1108,12 @@ layoutHeader('Order Now', '');
     color: transparent
   }
 
-  .cm-addon-row:has(input:checked) {
+  .cm-addon-row[aria-checked="true"] {
     border-color: var(--primary-color);
     background: var(--primary-subtle)
   }
 
-  .cm-addon-row:has(input:checked) .cm-addon-check {
+  .cm-addon-row[aria-checked="true"] .cm-addon-check {
     background: var(--primary-color);
     border-color: var(--primary-color);
     color: var(--text-on-primary)
@@ -1121,6 +1125,10 @@ layoutHeader('Order Now', '');
     font-weight: 600;
     color: var(--text-color)
   }
+
+  .cm-addon-copy { display:grid; flex:1; min-width:0; gap:3px }
+  .cm-addon-description { color:var(--text-muted); font-size:.72rem; font-weight:400; line-height:1.35 }
+  .cm-addon-recommended { width:max-content; padding:2px 6px; border-radius:999px; color:var(--primary-color); background:var(--primary-subtle); font-size:.62rem; font-weight:800 }
 
   .cm-addon-price {
     font-size: 0.82rem;
@@ -1316,7 +1324,7 @@ layoutHeader('Order Now', '');
           <input type="number" id="cm-qty" class="cm-qty-num" value="1" min="1" max="99" oninput="recalcModal()" onclick="this.select()">
           <button class="cm-qty-btn" onclick="const i=document.getElementById('cm-qty');i.value=Math.min(99,parseInt(i.value||1)+1);recalcModal();">+</button>
         </div>
-        <button class="cm-add-btn" onclick="confirmAddToCart()">
+        <button class="cm-add-btn" id="cm-add-btn" onclick="confirmAddToCart()">
           <i class="fa-solid fa-cart-plus"></i>
           Add to Cart
           <div class="cm-price-stack">
@@ -1418,10 +1426,13 @@ layoutHeader('Order Now', '');
     hasSizes: false,
     hasSugar: false,
     hasAddons: false,
-    addons: []
+    addons: [],
+    selectedAddonIds: []
   };
+  let _modalRequestId = 0;
 
   function openCustomModal(id, name, basePrice, imgPath, hasSizes, hasSugar, hasAddons) {
+    const requestId = ++_modalRequestId;
     _modal = {
       id,
       name,
@@ -1430,7 +1441,8 @@ layoutHeader('Order Now', '');
       hasSizes: !!hasSizes,
       hasSugar: !!hasSugar,
       hasAddons: !!hasAddons,
-      addons: []
+      addons: [],
+      selectedAddonIds: []
     };
     document.getElementById('cm-name').textContent = name;
     document.getElementById('cm-base').textContent = '\u20b1' + parseFloat(basePrice).toFixed(2);
@@ -1451,6 +1463,7 @@ layoutHeader('Order Now', '');
     document.querySelectorAll('.cm-sugar-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
     document.getElementById('cm-notes').value = '';
     document.getElementById('cm-qty').value = 1;
+    document.getElementById('cm-add-btn').disabled = !!hasAddons;
 
     // Clear and load add-ons dynamically
     document.getElementById('cm-addons-container').innerHTML = `
@@ -1464,17 +1477,23 @@ layoutHeader('Order Now', '');
       fetch(`<?= APP_URL ?>/api/get_product_addons.php?product_id=${id}`)
         .then(r => r.json())
         .then(data => {
+          if (requestId !== _modalRequestId || Number(_modal.id) !== Number(id)) return;
           if (data.success && data.addons.length > 0) {
             _modal.addons = data.addons;
             renderModalAddons(data.addons);
           } else {
             document.getElementById('cm-addons-container').innerHTML = '<div class="cm-no-addons">No add-ons available for this product.</div>';
           }
+          document.getElementById('cm-add-btn').disabled = false;
         })
         .catch(err => {
+          if (requestId !== _modalRequestId || Number(_modal.id) !== Number(id)) return;
           console.error('Failed to load add-ons:', err);
           document.getElementById('cm-addons-container').innerHTML = '<div class="cm-no-addons">Failed to load add-ons.</div>';
+          document.getElementById('cm-add-btn').disabled = false;
         });
+    } else {
+      document.getElementById('cm-add-btn').disabled = false;
     }
 
     recalcModal();
@@ -1483,6 +1502,7 @@ layoutHeader('Order Now', '');
   }
 
   function closeCustomModal() {
+    _modalRequestId++;
     document.getElementById('custom-modal').classList.remove('open');
     document.body.style.overflow = '';
   }
@@ -1497,16 +1517,25 @@ layoutHeader('Order Now', '');
     let html = '<div class="cm-addon-list">';
     addons.forEach(addon => {
       html += `
-        <label class="cm-addon-row">
-          <input type="checkbox" class="cm-addon-cb" data-id="${addon.id}" data-name="${e(addon.name)}" data-price="${addon.price}" onchange="recalcModal()">
+        <button type="button" class="cm-addon-row" role="checkbox" aria-checked="false" data-id="${addon.id}" data-price="${addon.price}" aria-label="Add ${e(addon.name)} for ₱${parseFloat(addon.price).toFixed(2)}" onclick="toggleModalAddon(${Number(addon.id)})">
           <div class="cm-addon-check"><i class="fa-solid fa-check"></i></div>
-          <span class="cm-addon-name">${e(addon.name)}</span>
+          <span class="cm-addon-copy"><span class="cm-addon-name">${e(addon.name)}</span>${addon.description ? `<small class="cm-addon-description">${e(addon.description)}</small>` : ''}${addon.is_recommended ? '<small class="cm-addon-recommended">Recommended</small>' : ''}</span>
           <span class="cm-addon-price">+\u20b1${parseFloat(addon.price).toFixed(2)}</span>
-        </label>
+        </button>
       `;
     });
     html += '</div>';
     container.innerHTML = html;
+  }
+
+  function toggleModalAddon(id) {
+    const addonId = Number(id);
+    const selectedIndex = _modal.selectedAddonIds.indexOf(addonId);
+    if (selectedIndex === -1) _modal.selectedAddonIds.push(addonId);
+    else _modal.selectedAddonIds.splice(selectedIndex, 1);
+    const button = document.querySelector(`.cm-addon-row[data-id="${addonId}"]`);
+    if (button) button.setAttribute('aria-checked', selectedIndex === -1 ? 'true' : 'false');
+    recalcModal();
   }
 
   function recalcModal() {
@@ -1518,8 +1547,8 @@ layoutHeader('Order Now', '');
     });
     let addonTotal = 0;
     if (_modal.hasAddons && _modal.addons.length > 0) {
-      document.querySelectorAll('.cm-addon-cb:checked').forEach(cb => {
-        addonTotal += parseFloat(cb.dataset.price);
+      document.querySelectorAll('.cm-addon-row[aria-checked="true"]').forEach(button => {
+        addonTotal += Number(button.dataset.price);
       });
     }
     const unitPrice = _modal.basePrice + sizeAdj + addonTotal;
@@ -1540,10 +1569,12 @@ layoutHeader('Order Now', '');
     const chosenAddonIds = [];
     let addonTotal = 0;
     if (_modal.hasAddons && _modal.addons.length > 0) {
-      document.querySelectorAll('.cm-addon-cb:checked').forEach(cb => {
-        chosenAddons.push(cb.dataset.name);
-        chosenAddonIds.push(parseInt(cb.dataset.id, 10));
-        addonTotal += parseFloat(cb.dataset.price);
+      document.querySelectorAll('.cm-addon-row[aria-checked="true"]').forEach(button => {
+        const addon = _modal.addons.find(item => Number(item.id) === Number(button.dataset.id));
+        if (!addon) return;
+        chosenAddons.push(addon.name);
+        chosenAddonIds.push(Number(addon.id));
+        addonTotal += Number(button.dataset.price);
       });
     }
     const finalPrice = _modal.basePrice + sizeAdj + addonTotal;

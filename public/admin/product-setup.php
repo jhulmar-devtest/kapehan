@@ -37,15 +37,18 @@ foreach ($assignableCategories as $category) {
 }
 
 $sizeOptions = $db->query('SELECT id, label FROM size_options WHERE is_active = 1 AND archived_at IS NULL ORDER BY sort_order, id')->fetchAll(PDO::FETCH_ASSOC);
-$inventoryItems = $db->query('SELECT id, name, unit FROM inventory_items WHERE archived_at IS NULL ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
+$inventoryItems = $db->query('SELECT id, name, unit, purchase_unit, purchase_to_stock_factor FROM inventory_items WHERE archived_at IS NULL ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
+foreach ($inventoryItems as &$inventoryItem) $inventoryItem['recipe_units'] = inventoryCompatibleRecipeUnits($inventoryItem);
+unset($inventoryItem);
+$inventoryCategories = inventoryCategories($db);
 $addonOptions = $db->query(
-  "SELECT a.id, a.name, a.price,
-          GROUP_CONCAT(CONCAT(i.name, ' · ', FORMAT(ai.qty_per_unit, 3), ' ', i.unit) ORDER BY i.name SEPARATOR ', ') AS stock_summary
+  "SELECT a.id, a.name, a.description, a.price, a.measurement_unit, a.default_quantity,
+          GROUP_CONCAT(CONCAT(i.name, ' · ', FORMAT(ai.qty_per_unit, 3), ' ', i.unit, ' per customer unit') ORDER BY i.name SEPARATOR ', ') AS stock_summary
      FROM addons a
      JOIN addon_ingredients ai ON ai.addon_id = a.id
      JOIN inventory_items i ON i.id = ai.inventory_item_id
     WHERE a.status = 'active' AND a.archived_at IS NULL AND i.archived_at IS NULL
-    GROUP BY a.id, a.name, a.price
+    GROUP BY a.id, a.name, a.description, a.price, a.measurement_unit, a.default_quantity
     ORDER BY a.name"
 )->fetchAll(PDO::FETCH_ASSOC);
 
@@ -53,20 +56,25 @@ $recipeState = [];
 if (!empty($old['recipe_submitted'])) {
   $oldItemIds = is_array($old['recipe_item_ids'] ?? null) ? $old['recipe_item_ids'] : [];
   $oldQuantities = is_array($old['recipe_quantities'] ?? null) ? $old['recipe_quantities'] : [];
+  $oldRecipeUnits = is_array($old['recipe_units'] ?? null) ? $old['recipe_units'] : [];
   foreach (array_values($oldItemIds) as $index => $itemId) {
     $quantities = [];
     foreach ($oldQuantities as $sizeKey => $values) {
       if (is_array($values) && isset($values[$index]) && $values[$index] !== '') $quantities[$sizeKey] = $values[$index];
     }
-    $recipeState[] = ['itemId' => (string) $itemId, 'quantities' => $quantities];
+    $recipeUnits = [];
+    foreach ($oldRecipeUnits as $sizeKey => $values) {
+      if (is_array($values) && isset($values[$index]) && is_scalar($values[$index])) $recipeUnits[$sizeKey] = (string) $values[$index];
+    }
+    $recipeState[] = ['itemId' => (string) $itemId, 'quantities' => $quantities, 'recipeUnits' => $recipeUnits];
   }
 } elseif ($productId > 0) {
-  $stmt = $db->prepare('SELECT inventory_item_id, size_label, qty_per_unit FROM product_ingredients WHERE product_id = ? ORDER BY inventory_item_id, size_label');
+  $stmt = $db->prepare('SELECT pi.inventory_item_id, pi.size_label, pi.qty_per_unit, pi.recipe_unit, i.unit AS stock_unit FROM product_ingredients pi JOIN inventory_items i ON i.id = pi.inventory_item_id WHERE pi.product_id = ? ORDER BY pi.inventory_item_id, pi.size_label');
   $stmt->execute([$productId]);
   $byItem = [];
   foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $recipe) {
     $itemId = (string) $recipe['inventory_item_id'];
-    $byItem[$itemId] ??= ['itemId' => $itemId, 'quantities' => []];
+    $byItem[$itemId] ??= ['itemId' => $itemId, 'quantities' => [], 'recipeUnits' => []];
     if ($recipe['size_label'] === '') $key = 'default';
     else {
       $size = array_values(array_filter($sizeOptions, static fn($option) => $option['label'] === $recipe['size_label']));
@@ -74,25 +82,29 @@ if (!empty($old['recipe_submitted'])) {
       $key = 'size_' . (int) $size[0]['id'];
     }
     $byItem[$itemId]['quantities'][$key] = (float) $recipe['qty_per_unit'];
+    $byItem[$itemId]['recipeUnits'][$key] = (string) ($recipe['recipe_unit'] ?: $recipe['stock_unit']);
   }
   $recipeState = array_values($byItem);
 }
 
-$selectedAddonIds = isset($old['setup_addon_ids']) && is_array($old['setup_addon_ids'])
-  ? array_map('intval', $old['setup_addon_ids'])
-  : [];
-if (empty($old['setup_addons_submitted']) && $productId > 0) {
-  $stmt = $db->prepare('SELECT addon_id FROM product_addons WHERE product_id = ?');
+$selectedAddonIds = [];
+if (array_key_exists('setup_addons_submitted', $old)) {
+  $selectedAddonIds = is_array($old['setup_addon_ids'] ?? null) ? array_map('intval', $old['setup_addon_ids']) : [];
+} elseif ($productId > 0) {
+  $stmt = $db->prepare('SELECT addon_id FROM product_addons WHERE product_id = ? AND is_recommended = 1');
   $stmt->execute([$productId]);
   $selectedAddonIds = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
 }
 
 $hasSizes = (bool) $field('has_sizes', $product['has_sizes'] ?? 0);
 $hasSugar = (bool) $field('has_sugar', $product['has_sugar'] ?? 0);
-$isPinned = (bool) $field('spotlight_pinned', $product['spotlight_pinned'] ?? 0);
+$hasAvailabilityPost = array_key_exists('integrated_setup', $old);
+$isAvailable = $hasAvailabilityPost ? !empty($old['is_available']) : (bool) ($product['is_available'] ?? 1);
+$isSignature = (bool) $field('is_signature', $product['is_signature'] ?? 0);
+$isNewArrival = (bool) $field('is_new_arrival', $product['is_new_arrival'] ?? 0);
 $imageBase = APP_URL . '/../uploads/products/';
 $postTarget = APP_URL . '/admin/ordering.php';
-layoutHeader('Ordering');
+layoutHeader('Menu');
 ?>
 <style>
   .setup-page {
@@ -274,6 +286,10 @@ layoutHeader('Ordering');
     min-width: 190px;
   }
 
+  .setup-recipe-amount { display:grid; grid-template-columns:minmax(86px,1fr) minmax(70px,.78fr); gap:5px; min-width:165px; }
+  .setup-recipe-amount .form-control { min-width:0; }
+  .setup-recipe-table .recipe-unit-select { font-size:.78rem; }
+
   .recipe-empty {
     padding: 18px;
     border: 1px dashed var(--border-color);
@@ -310,6 +326,15 @@ layoutHeader('Ordering');
     margin-bottom: 12px;
   }
 
+  .quick-stock-section-title { grid-column:1/-1; display:flex; align-items:center; gap:9px; margin:8px 0 4px; padding-top:12px; border-top:1px solid var(--border-color); color:var(--text-color); font-size:.86rem; font-weight:750; }
+  .quick-stock-section-title:first-child { margin-top:0; padding-top:0; border-top:0; }
+  .quick-stock-section-title > span { display:grid; place-items:center; width:25px; height:25px; border-radius:50%; background:var(--surface-raised); color:var(--primary-color); font-size:.75rem; }
+  .quick-stock-section-title small { color:var(--text-muted); font-size:.74rem; font-weight:500; }
+  .quick-stock-factor-input { display:flex; align-items:stretch; }
+  .quick-stock-factor-input input { min-width:0; border-radius:var(--radius-md,8px) 0 0 var(--radius-md,8px); }
+  .quick-stock-factor-input span { display:grid; place-items:center; min-width:58px; padding:0 10px; border:1px solid var(--border-color); border-left:0; border-radius:0 var(--radius-md,8px) var(--radius-md,8px) 0; background:var(--surface-raised); color:var(--text-secondary); font-size:.82rem; font-weight:650; }
+  .quick-batch-hint { display:block; margin-top:6px; line-height:1.45; }
+
   .quick-addon-fields {
     display: none;
     grid-column: 1/-1;
@@ -325,40 +350,47 @@ layoutHeader('Ordering');
     margin-top: 4px;
   }
 
+  .quick-opening-batches { display:grid; gap:8px; grid-column:1/-1; }
+  .quick-opening-batch { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:8px; align-items:end; padding:10px; border:1px solid var(--border-color); border-radius:9px; background:var(--surface-color); }
+  .quick-opening-batch .form-group { margin:0; }
+  .quick-stock-preview { padding:9px 11px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-raised); font-weight:700; font-variant-numeric:tabular-nums; }
+  .quick-batch-toggle { grid-column:1/-1; }
+
   .addon-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 12px;
   }
 
   .addon-choice {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 12px;
+    display: block;
+    min-width: 0;
+    padding: 0;
     border: 1px solid var(--border-color);
-    border-radius: 12px;
-    cursor: pointer;
+    border-radius: 14px;
+    background: var(--surface-color);
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast);
   }
+  .addon-choice[hidden] { display:none; }
 
-  .addon-choice:has(input:checked) {
-    border-color: var(--primary-color);
-    background: var(--primary-subtle);
-  }
+  .addon-choice:hover { border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color)); box-shadow: var(--shadow-xs); }
+  .addon-choice:has(input:checked) { border-color: var(--primary-color); background: var(--primary-subtle); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 18%, transparent); }
+  .addon-choice-label { display:flex; align-items:flex-start; gap:12px; min-height:100%; padding:15px; cursor:pointer; }
+  .addon-choice input { flex:0 0 auto; width:17px; height:17px; margin:2px 0 0; accent-color:var(--primary-color); }
+  .addon-choice-content { display:grid; gap:6px; min-width:0; flex:1; }
+  .addon-choice-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 12px; }
+  .addon-choice-name { min-width:0; color:var(--text-color); font-size:.92rem; font-weight:750; overflow-wrap:anywhere; }
+  .addon-choice-price { flex:0 0 auto; color:var(--primary-color); font-size:.88rem; font-weight:750; font-variant-numeric:tabular-nums; }
+  .addon-choice-description,.addon-choice-stock { color:var(--text-muted); font-size:.75rem; line-height:1.45; }
+  .addon-choice-stock { display:flex; align-items:flex-start; gap:6px; padding-top:7px; border-top:1px solid color-mix(in srgb, var(--border-color) 70%, transparent); }
+  .addon-choice-stock i { margin-top:2px; color:var(--primary-color); }
+  .addon-recommendation-count { margin:0 0 12px; color:var(--text-muted); font-size:.8rem; }
+  .addon-search-empty { padding:18px; border:1px dashed var(--border-color); border-radius:12px; color:var(--text-muted); text-align:center; }
+  .addon-search-empty[hidden] { display:none; }
 
-  .addon-choice input {
-    margin-top: 4px;
-    accent-color: var(--primary-color);
-  }
-
-  .addon-choice span {
-    display: grid;
-    gap: 4px;
-  }
-
-  .addon-choice small {
-    color: var(--text-muted);
-    line-height: 1.45;
+  @media (max-width: 600px) {
+    .addon-choice-label { padding:13px; }
+    .addon-choice-heading { align-items:flex-start; }
   }
 
   .image-preview {
@@ -496,7 +528,7 @@ layoutHeader('Ordering');
       <div class="card-body">
         <?php if (!$assignableCategories): ?>
           <div class="alert alert-warning"><i class="fa-solid fa-circle-info"></i>
-            <div>Create a menu category before adding products. <a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/ordering.php">Go to Ordering to add a category</a>.</div>
+            <div>Create a menu category before adding products. <a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/ordering.php">Go to Menu to add a category</a>.</div>
           </div>
         <?php endif; ?>
         <div class="setup-grid">
@@ -512,6 +544,7 @@ layoutHeader('Ordering');
         </div>
         <div class="setup-grid">
           <div>
+            <label class="setup-choice"><input type="checkbox" name="is_available" value="1" <?= $isAvailable ? 'checked' : '' ?>><span><strong>Available for ordering</strong><small>Turn this off to pause the product in customer and cashier ordering screens. The product and its recipe remain saved.</small></span></label>
             <label class="setup-choice"><input type="checkbox" name="has_sizes" id="f-has-sizes" value="1" <?= $hasSizes ? 'checked' : '' ?>><span><strong>Offer drink sizes</strong><small>Customers can choose among your active drink sizes. Stock units such as ml, g, or pcs are configured in the recipe.</small></span></label>
             <label class="setup-choice"><input type="checkbox" name="has_sugar" value="1" <?= $hasSugar ? 'checked' : '' ?>><span><strong>Allow sugar-level choices</strong><small>Customers can choose full, less, half, or no sugar.</small></span></label>
           </div>
@@ -528,23 +561,31 @@ layoutHeader('Ordering');
         </div>
       </div>
       <div class="card-body">
-        <p class="setup-help">Enter the stock amount used for one serving. For sized drinks, enter the base amount and add an override only when a size uses a different amount. A value of 0 means that size does not use the ingredient.</p>
+        <p class="setup-help">Enter the amount used for one serving and choose the measurement the barista uses. The system converts it to the inventory stock unit for deduction. For size-aware drinks, a blank override inherits both the default amount and unit; enter 0 if that size does not use the ingredient.</p>
         <div id="recipe-grid"></div>
         <button type="button" class="btn btn-outline btn-sm" onclick="addRecipeRow()"><i class="fa-solid fa-plus"></i> Add ingredient</button>
         <details class="quick-stock-create">
           <summary><i class="fa-solid fa-circle-plus"></i> Need a new stock item? Add it here</summary>
           <div class="quick-stock-body">
-            <div class="quick-stock-grid">
-              <div class="form-group"><label class="form-label" for="quick-stock-name">Stock item name</label><input class="form-control" id="quick-stock-name" maxlength="120" placeholder="e.g. Fresh milk"></div>
-              <div class="form-group"><label class="form-label" for="quick-stock-unit">Stock unit</label><input class="form-control" id="quick-stock-unit" maxlength="20" placeholder="L, ml, kg, g, pcs"></div>
-              <div class="form-group"><label class="form-label" for="quick-stock-quantity">Starting quantity</label><input class="form-control" id="quick-stock-quantity" type="number" min="0" step="0.001" value="0"></div>
-              <div class="form-group"><label class="form-label" for="quick-stock-reorder">Low-stock alert level</label><input class="form-control" id="quick-stock-reorder" type="number" min="0" step="0.001" value="0"></div>
+            <div class="quick-stock-grid"><div class="quick-stock-section-title"><span>1</span>Item details</div>
+              <div class="form-group"><label class="form-label" for="quick-stock-name">Stock item name <span class="required">*</span></label><input class="form-control" id="quick-stock-name" maxlength="120" placeholder="e.g. Fresh milk"></div>
+              <div class="form-group"><label class="form-label" for="quick-stock-category">Inventory category <span class="required">*</span></label><select class="form-control" id="quick-stock-category" <?= !$inventoryCategories ? 'disabled' : '' ?>><option value="">Choose a category</option><?php foreach ($inventoryCategories as $category): ?><option value="<?= e($category['name']) ?>"><?= e($category['name']) ?></option><?php endforeach; ?></select><?php if (!$inventoryCategories): ?><small class="text-muted">Create an inventory category first in <a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/inventory-categories.php">Manage Categories</a>.</small><?php endif; ?></div>
+              <div class="form-group"><label class="form-label" for="quick-stock-unit">Stock unit *</label><input class="form-control" id="quick-stock-unit" maxlength="20" placeholder="g, kg, ml, L, pcs"><small class="text-muted">How you count stock and recipe use.</small></div>
+              <div class="form-group"><label class="form-label" for="quick-stock-purchase-unit">Buying unit (optional)</label><input class="form-control" id="quick-stock-purchase-unit" maxlength="20" placeholder="bottle, carton, bag, piece"><small class="text-muted">For example, bottle or carton. Leave blank if you buy it by the stock unit.</small></div>
+              <div class="form-group"><label class="form-label" for="quick-stock-factor">Amount in one <span id="quick-stock-package-label">package</span></label><div class="quick-stock-factor-input"><input class="form-control" id="quick-stock-factor" type="number" min="0.001" step="0.001" value="1"><span id="quick-stock-factor-unit" aria-hidden="true">unit</span></div><small class="text-muted">Example: 1 bottle contains 1 L, so enter 1. Up to 3 decimal places.</small></div>
+              <div class="quick-stock-section-title"><span>2</span>Starting stock</div><label class="setup-choice quick-batch-toggle"><input id="quick-stock-track-batches" type="checkbox"><span><strong>Track expiration by batch</strong><small>When enabled, enter an expiration date for every opening batch with stock.</small></span></label>
+              <div class="form-group" style="grid-column:1/-1"><label class="form-label">Starting stock batches</label><div class="quick-opening-batches" id="quick-opening-batches"><div class="quick-opening-batch"><div class="form-group"><label class="form-label">Quantity (<span class="quick-stock-purchase-plural">packages</span>)</label><input class="form-control quick-batch-quantity" type="number" min="0" step="0.001" value="0"></div><div class="form-group"><label class="form-label">Expiration date</label><input class="form-control quick-batch-expiry" type="date"></div><button type="button" class="btn btn-ghost quick-batch-remove" aria-label="Remove batch" disabled onclick="removeQuickOpeningBatch(this)"><i class="fa-solid fa-xmark"></i></button></div></div><button type="button" class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="addQuickOpeningBatch()"><i class="fa-solid fa-plus"></i> Add another expiration date</button><small class="text-muted quick-batch-hint">Add a row for each expiration date. Rows with the same date are combined. Enter a date for each positive quantity when expiration tracking is enabled.</small></div>
+              <div class="form-group"><label class="form-label">Total starting stock</label><div id="quick-stock-preview" class="quick-stock-preview" aria-live="polite">0 stock units</div><small class="text-muted">Calculated after package conversion.</small></div>
+              <div class="form-group"><label class="form-label" for="quick-stock-reorder">Reorder level</label><input class="form-control" id="quick-stock-reorder" type="number" min="0" step="0.001" value="0"></div>
               <div class="form-group"><label class="form-label" for="quick-stock-cost">Cost per stock unit (₱)</label><input class="form-control" id="quick-stock-cost" type="number" min="0" step="0.01" value="0"></div>
-              <label class="setup-choice"><input id="quick-stock-is-addon" type="checkbox" onchange="toggleQuickAddonFields()"><span><strong>Also make this a customer add-on</strong><small>The add-on will use the same inventory stock.</small></span></label>
+              <div class="quick-stock-section-title"><span>3</span>Customer add-on <small>(optional)</small></div><label class="setup-choice"><input id="quick-stock-is-addon" type="checkbox" onchange="toggleQuickAddonFields()"><span><strong>Also offer as a customer add-on</strong><small>The add-on will use the same inventory stock.</small></span></label>
               <div class="quick-addon-fields" id="quick-addon-fields">
                 <div class="form-group"><label class="form-label" for="quick-addon-name">Add-on name</label><input class="form-control" id="quick-addon-name" maxlength="120" placeholder="e.g. Extra nata"></div>
                 <div class="form-group"><label class="form-label" for="quick-addon-price">Customer price (₱)</label><input class="form-control" id="quick-addon-price" type="number" min="0" step="0.50" value="0"></div>
-                <div class="form-group"><label class="form-label" for="quick-addon-quantity">Stock used per add-on (<span id="quick-addon-unit">unit</span>)</label><input class="form-control" id="quick-addon-quantity" type="number" min="0.001" step="0.001" value="0.010"></div>
+                <div class="form-group"><label class="form-label" for="quick-addon-measure">Customer unit</label><input class="form-control" id="quick-addon-measure" maxlength="40" placeholder="pump, shot, scoop"></div>
+                <div class="form-group"><label class="form-label" for="quick-addon-default-qty">Default amount</label><input class="form-control" id="quick-addon-default-qty" type="number" min="0.001" step="0.001" value="1"></div>
+                <div class="form-group"><label class="form-label" for="quick-addon-description">Description</label><input class="form-control" id="quick-addon-description" maxlength="500"></div>
+                <div class="form-group"><label class="form-label" for="quick-addon-quantity">Stock per customer unit (<span id="quick-addon-unit">unit</span>)</label><input class="form-control" id="quick-addon-quantity" type="number" min="0.001" step="0.001" value="0.010"></div>
               </div>
             </div>
             <div class="quick-stock-actions"><small class="text-muted">A new stock item is saved immediately so it can be shared by other products. You can set its recipe amount after saving.</small><button type="button" class="btn btn-primary btn-sm" id="quick-stock-save" onclick="saveQuickStockItem()">Save stock item</button></div>
@@ -557,10 +598,11 @@ layoutHeader('Ordering');
       <div class="card-header">
         <div>
           <div class="card-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Customer add-ons <span class="optional-tag">Optional</span></div>
-          <p class="setup-card-intro">Choose only the add-ons that make sense for this product. Prices and stock portions are managed once in Inventory.</p>
+          <p class="setup-card-intro">Select add-ons to recommend for this product. Customers can still explore every active add-on, including ones you do not recommend. Prices and stock use are managed in Inventory.</p>
         </div><a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/inventory.php">Manage inventory</a>
       </div>
       <div class="card-body">
+        <input type="search" class="form-control" id="addon-search" placeholder="Search add-ons" autocomplete="off" aria-label="Search add-ons" style="margin-bottom:12px">
         <div id="addon-choices"></div>
       </div>
     </section>
@@ -568,13 +610,13 @@ layoutHeader('Ordering');
     <section class="card setup-card" id="product-display">
       <div class="card-header">
         <div>
-          <div class="card-title"><i class="fa-solid fa-star"></i> Homepage spotlight <span class="optional-tag">Optional</span></div>
-          <p class="setup-card-intro">Pin this product to the homepage “Today’s Picks” section.</p>
+          <div class="card-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Customer menu highlights <span class="optional-tag">Optional</span></div>
+          <p class="setup-card-intro">Choose the sections where this product should appear. Best Sellers are calculated automatically from paid, claimed orders.</p>
         </div>
       </div>
       <div class="card-body">
-        <label class="setup-choice"><input type="checkbox" name="spotlight_pinned" id="spotlight-pinned" value="1" <?= $isPinned ? 'checked' : '' ?> onchange="document.getElementById('spotlight-until-wrap').hidden=!this.checked"><span><strong>Pin to Spotlight</strong><small>Leave the date blank to keep it pinned until you remove it.</small></span></label>
-        <div class="form-group" id="spotlight-until-wrap" <?= $isPinned ? '' : 'hidden' ?>><label class="form-label" for="spotlight-until">Automatically unpin on (optional)</label><input class="form-control" id="spotlight-until" type="date" name="spotlight_pinned_until" value="<?= e(substr((string) $field('spotlight_pinned_until', $product['spotlight_pinned_until'] ?? ''), 0, 10)) ?>"></div>
+        <label class="setup-choice"><input type="checkbox" name="is_signature" value="1" <?= $isSignature ? 'checked' : '' ?>><span><strong>Feature as a Signature Drink</strong><small>Manually highlight this product as one of Kapehan’s specialties.</small></span></label>
+        <label class="setup-choice"><input type="checkbox" name="is_new_arrival" value="1" <?= $isNewArrival ? 'checked' : '' ?>><span><strong>Mark as a New Arrival</strong><small>Show it in New Arrivals until you remove this setting.</small></span></label>
       </div>
     </section>
 
@@ -600,16 +642,70 @@ layoutHeader('Ordering');
     return node.innerHTML;
   }
 
+  function compatibleRecipeUnitsForItem(item) {
+    const stock = String(item.unit || '').trim();
+    const purchase = String(item.purchase_unit || '').trim();
+    let units = [stock];
+    const normalized = stock.toLowerCase();
+    if (['g','gram','grams','kg','kilogram','kilograms'].includes(normalized)) units.push('g','kg');
+    if (['ml','milliliter','milliliters','l','liter','liters','litre','litres'].includes(normalized)) units.push('ml','L');
+    if (['pc','pcs','piece','pieces'].includes(normalized)) units.push('pcs');
+    if (purchase) units.push(purchase);
+    return [...new Set(units)];
+  }
+
   function collectRecipeRows() {
     return [...document.querySelectorAll('#recipe-grid tbody tr')].map(row => {
       const quantities = {};
+      const recipeUnits = {};
       row.querySelectorAll('[data-size-key]').forEach(input => {
         if (input.value !== '') quantities[input.dataset.sizeKey] = input.value;
       });
+      row.querySelectorAll('[data-unit-key]').forEach(select => {
+        if (select.value !== '') recipeUnits[select.dataset.unitKey] = select.value;
+      });
       return {
         itemId: row.querySelector('.recipe-item').value,
-        quantities
+        quantities,
+        recipeUnits
       };
+    });
+  }
+
+  function recipeUnitSelectHtml(row, sizeKey) {
+    const item = INVENTORY.find(candidate => String(candidate.id) === String(row.itemId));
+    const options = item?.recipe_units || [];
+    const inheritedUnit = row.recipeUnits?.default || item?.unit || '';
+    const selectedUnit = row.recipeUnits?.[sizeKey] || inheritedUnit;
+    let html = `<select class="form-control recipe-unit-select" name="recipe_units[${sizeKey}][]" data-unit-key="${sizeKey}" aria-label="Recipe measurement"${options.length ? '' : ' disabled'}>`;
+    if (!options.length) return html + '<option value="">Choose item first</option></select>';
+    options.forEach(unit => {
+      html += `<option value="${htmlEscape(unit)}" ${String(unit).toLowerCase()===String(selectedUnit).toLowerCase()?'selected':''}>${htmlEscape(unit)}</option>`;
+    });
+    return html + '</select>';
+  }
+
+  function refreshRecipeRowUnits(row) {
+    const itemId = row.querySelector('.recipe-item')?.value;
+    const item = INVENTORY.find(candidate => String(candidate.id) === String(itemId));
+    const options = item?.recipe_units || [];
+    row.querySelectorAll('.recipe-unit-select').forEach(select => {
+      const key = select.dataset.unitKey;
+      const preferred = key === 'default' ? item?.unit : (row.querySelector('[data-unit-key="default"]')?.value || item?.unit);
+      select.replaceChildren(...options.map(unit => {
+        const option = document.createElement('option');
+        option.value = unit;
+        option.textContent = unit;
+        option.selected = String(unit).toLowerCase() === String(preferred || '').toLowerCase();
+        return option;
+      }));
+      select.disabled = options.length === 0;
+      if (!options.length) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = 'Choose item first';
+        select.append(option);
+      }
     });
   }
 
@@ -619,10 +715,10 @@ layoutHeader('Ordering');
       html += `<option value="${Number(item.id)}" ${String(row.itemId)===String(item.id)?'selected':''}>${htmlEscape(item.name)} (${htmlEscape(item.unit)})</option>`;
     });
     html += '</select></td>';
-    html += `<td><input class="form-control" type="number" min="0.001" step="0.001" name="recipe_quantities[default][]" data-size-key="default" value="${htmlEscape(row.quantities?.default??'')}" placeholder="e.g. 0.180"></td>`;
+    html += `<td><div class="setup-recipe-amount"><input class="form-control" type="number" min="0.001" step="0.001" name="recipe_quantities[default][]" data-size-key="default" value="${htmlEscape(row.quantities?.default??'')}" placeholder="Amount">${recipeUnitSelectHtml(row,'default')}</div></td>`;
     if (document.getElementById('f-has-sizes').checked) SIZES.forEach(size => {
       const key = `size_${Number(size.id)}`;
-      html += `<td><input class="form-control" type="number" min="0" step="0.001" name="recipe_quantities[${key}][]" data-size-key="${key}" value="${htmlEscape(row.quantities?.[key]??'')}" placeholder="Use default"></td>`;
+      html += `<td><div class="setup-recipe-amount"><input class="form-control" type="number" min="0" step="0.001" name="recipe_quantities[${key}][]" data-size-key="${key}" value="${htmlEscape(row.quantities?.[key]??'')}" placeholder="Use default">${recipeUnitSelectHtml(row,key)}</div></td>`;
     });
     return html + `<td><button type="button" class="btn btn-ghost btn-sm" aria-label="Remove ingredient" onclick="removeRecipeRow(this)"><i class="fa-solid fa-trash"></i></button></td></tr>`;
   }
@@ -630,12 +726,17 @@ layoutHeader('Ordering');
   function renderRecipeRows() {
     const target = document.getElementById('recipe-grid');
     if (!INVENTORY.length) {
-      target.innerHTML = '<div class="recipe-empty">No stock items yet. Add one below or create it from Inventory.</div>';
+      target.innerHTML = '<div class="recipe-empty">No stock items yet. Add one below or create it from Inventory, then add its amount per serving here.</div>';
       return;
     }
-    let html = '<div class="setup-recipe-table-wrap"><table class="setup-recipe-table"><thead><tr><th>Stock item</th><th>Amount per serving</th>';
-    if (document.getElementById('f-has-sizes').checked) SIZES.forEach(size => {
-      html += `<th>${htmlEscape(size.label)} override</th>`;
+    if (!recipeRows.length) {
+      target.innerHTML = '<div class="recipe-empty">No recipe is set up yet. Add the ingredients and amounts used for one serving below. You can leave this empty if you are not tracking stock for this product.</div>';
+      return;
+    }
+    const hasSizes = document.getElementById('f-has-sizes').checked;
+    let html = '<div class="setup-recipe-table-wrap"><table class="setup-recipe-table"><thead><tr><th>Stock item</th><th>' + (hasSizes ? 'Default amount / unit' : 'Amount per serving / unit') + '</th>';
+    if (hasSizes) SIZES.forEach(size => {
+      html += `<th>${htmlEscape(size.label)} amount / unit</th>`;
     });
     html += '<th></th></tr></thead><tbody>' + recipeRows.map(recipeRowHtml).join('') + '</tbody></table></div>';
     target.innerHTML = html;
@@ -655,6 +756,10 @@ layoutHeader('Ordering');
     recipeRows = collectRecipeRows();
   }
 
+  document.getElementById('recipe-grid').addEventListener('change', event => {
+    if (event.target.matches('.recipe-item')) refreshRecipeRowUnits(event.target.closest('tr'));
+  });
+
   function renderAddons() {
     const target = document.getElementById('addon-choices');
     if (!ADDONS.length) {
@@ -662,8 +767,27 @@ layoutHeader('Ordering');
       return;
     }
     const selected = new Set(addonSelection.map(Number));
-    target.innerHTML = '<div class="addon-grid">' + ADDONS.map(addon => `<label class="addon-choice"><input type="checkbox" name="setup_addon_ids[]" value="${Number(addon.id)}" ${selected.has(Number(addon.id))?'checked':''}><span><strong>${htmlEscape(addon.name)} · ₱${Number(addon.price).toFixed(2)}</strong><small>Stock use: ${htmlEscape(addon.stock_summary||'linked inventory item')}</small></span></label>`).join('') + '</div>';
+    target.innerHTML = '<p class="addon-recommendation-count" id="addon-recommendation-count" aria-live="polite"></p><div class="addon-grid">' + ADDONS.map(addon => {
+      const id = Number(addon.id), checked = selected.has(id);
+      const search = htmlEscape(`${addon.name} ${addon.stock_summary || ''}`.toLocaleLowerCase());
+      return `<div class="addon-choice" data-addon-choice data-addon-search="${search}"><label class="addon-choice-label"><input type="checkbox" name="setup_addon_ids[]" value="${id}" ${checked?'checked':''} onchange="updateAddonRecommendationCount()"><span class="addon-choice-content"><span class="addon-choice-heading"><strong class="addon-choice-name">${htmlEscape(addon.name)}</strong><span class="addon-choice-price">₱${Number(addon.price).toFixed(2)}</span></span>${addon.description?`<span class="addon-choice-description">${htmlEscape(addon.description)}</span>`:''}<span class="addon-choice-stock"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i><span>Inventory use: ${htmlEscape(addon.stock_summary||'configured in Inventory')}</span></span></span></label></div>`;
+    }).join('') + '</div><div class="addon-search-empty" id="addon-search-empty" hidden>No add-ons match your search.</div>';
+    updateAddonRecommendationCount();
+    filterAddonChoices();
   }
+  function updateAddonRecommendationCount() {
+    const count = document.querySelectorAll('#addon-choices input[name="setup_addon_ids[]"]:checked').length;
+    const label = document.getElementById('addon-recommendation-count');
+    if (label) label.textContent = `${count} add-on${count === 1 ? '' : 's'} recommended for this product. Unchecked add-ons remain available under Explore More.`;
+  }
+  function filterAddonChoices() {
+    const query = document.getElementById('addon-search').value.trim().toLocaleLowerCase();
+    let visible = 0;
+    document.querySelectorAll('[data-addon-choice]').forEach(row => { row.hidden = !row.dataset.addonSearch.includes(query); if (!row.hidden) visible++; });
+    const empty = document.getElementById('addon-search-empty');
+    if (empty) empty.hidden = visible > 0;
+  }
+  document.getElementById('addon-search').addEventListener('input', filterAddonChoices);
   document.getElementById('f-has-sizes').addEventListener('change', () => {
     recipeRows = collectRecipeRows();
     renderRecipeRows();
@@ -672,25 +796,115 @@ layoutHeader('Ordering');
   function toggleQuickAddonFields() {
     document.getElementById('quick-addon-fields').style.display = document.getElementById('quick-stock-is-addon').checked ? 'grid' : 'none';
   }
-  document.getElementById('quick-stock-unit').addEventListener('input', function() {
-    document.getElementById('quick-addon-unit').textContent = this.value.trim() || 'unit';
+  function quickStockNumber(value) {
+    const number = Math.round((Number(value) || 0) * 1000) / 1000;
+    return Number.isFinite(number) ? number : 0;
+  }
+  function quickStockQuantityText(value) {
+    return quickStockNumber(value).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  }
+  function updateQuickStockLabels() {
+    const unit = document.getElementById('quick-stock-unit').value.trim() || 'unit';
+    const purchase = document.getElementById('quick-stock-purchase-unit').value.trim() || 'package';
+    const plural = /(?:ch|sh|s|x|z)$/i.test(purchase) ? `${purchase}es` : `${purchase}s`;
+    document.getElementById('quick-addon-unit').textContent = unit;
+    document.getElementById('quick-stock-factor-unit').textContent = unit;
+    document.getElementById('quick-stock-package-label').textContent = purchase;
+    document.querySelectorAll('.quick-stock-purchase-plural').forEach(label => label.textContent = plural);
+    updateQuickStockPreview();
+  }
+  function limitQuickDecimalInput(input) {
+    const value = input.value;
+    if (/[eE]/.test(value)) {
+      const numericValue = Number(value);
+      if (Number.isFinite(numericValue)) input.value = String(Math.round(numericValue * 1000) / 1000);
+      return;
+    }
+    const decimalIndex = value.indexOf('.');
+    if (decimalIndex < 0) return;
+    const whole = value.slice(0, decimalIndex) || '0';
+    const fraction = value.slice(decimalIndex + 1).replace(/\D/g, '');
+    if (fraction.length > 3) input.value = `${whole}.${fraction.slice(0, 3)}`;
+  }
+  function normalizeQuickDecimalInput(input) {
+    const value = Number(input.value);
+    if (input.value !== '' && Number.isFinite(value)) input.value = String(Math.round(value * 1000) / 1000);
+  }
+  function updateQuickStockPreview() {
+    const factor = quickStockNumber(document.getElementById('quick-stock-factor').value);
+    const batches = [...document.querySelectorAll('#quick-opening-batches .quick-opening-batch')];
+    const total = batches.reduce((sum, row) => sum + quickStockNumber(row.querySelector('.quick-batch-quantity').value) * factor, 0);
+    const unit = document.getElementById('quick-stock-unit').value.trim() || 'stock units';
+    document.getElementById('quick-stock-preview').textContent = `${quickStockQuantityText(total)} ${unit}`;
+  }
+  function updateQuickBatchButtons() {
+    const rows = [...document.querySelectorAll('#quick-opening-batches .quick-opening-batch')];
+    rows.forEach(row => row.querySelector('.quick-batch-remove').disabled = rows.length === 1);
+  }
+  function addQuickOpeningBatch() {
+    const row = document.querySelector('#quick-opening-batches .quick-opening-batch').cloneNode(true);
+    row.querySelector('.quick-batch-quantity').value = '0';
+    row.querySelector('.quick-batch-expiry').value = '';
+    row.querySelector('.quick-batch-remove').disabled = false;
+    document.getElementById('quick-opening-batches').append(row);
+    updateQuickBatchButtons();
+    updateQuickStockPreview();
+  }
+  function removeQuickOpeningBatch(button) {
+    if (document.querySelectorAll('#quick-opening-batches .quick-opening-batch').length > 1) button.closest('.quick-opening-batch').remove();
+    updateQuickBatchButtons();
+    updateQuickStockPreview();
+  }
+  function collectQuickOpeningBatches() {
+    return [...document.querySelectorAll('#quick-opening-batches .quick-opening-batch')].map(row => ({
+      purchase_quantity: quickStockNumber(row.querySelector('.quick-batch-quantity').value),
+      expires_at: row.querySelector('.quick-batch-expiry').value
+    }));
+  }
+  ['quick-stock-unit', 'quick-stock-purchase-unit', 'quick-stock-factor'].forEach(id => document.getElementById(id).addEventListener('input', updateQuickStockLabels));
+  document.getElementById('quick-opening-batches').addEventListener('input', updateQuickStockPreview);
+  document.getElementById('quick-opening-batches').addEventListener('change', updateQuickStockPreview);
+  document.getElementById('quick-opening-batches').addEventListener('input', event => {
+    if (event.target.matches('.quick-batch-quantity')) limitQuickDecimalInput(event.target);
+    updateQuickStockPreview();
+  });
+  document.getElementById('quick-opening-batches').addEventListener('blur', event => {
+    if (event.target.matches('.quick-batch-quantity')) normalizeQuickDecimalInput(event.target);
+  }, true);
+  ['quick-stock-factor', 'quick-stock-reorder', 'quick-addon-default-qty', 'quick-addon-quantity'].forEach(id => {
+    const input = document.getElementById(id);
+    input.addEventListener('input', () => limitQuickDecimalInput(input));
+    input.addEventListener('blur', () => normalizeQuickDecimalInput(input));
   });
 
   function saveQuickStockItem() {
     const name = document.getElementById('quick-stock-name').value.trim(),
-      unit = document.getElementById('quick-stock-unit').value.trim();
+      unit = document.getElementById('quick-stock-unit').value.trim(),
+      category = document.getElementById('quick-stock-category').value,
+      purchaseUnit = document.getElementById('quick-stock-purchase-unit').value.trim() || unit,
+      purchaseFactor = quickStockNumber(document.getElementById('quick-stock-factor').value),
+      openingBatches = collectQuickOpeningBatches(),
+      trackBatches = document.getElementById('quick-stock-track-batches').checked;
     const isAddon = document.getElementById('quick-stock-is-addon').checked,
       addonName = document.getElementById('quick-addon-name').value.trim();
-    if (!name || !unit) {
-      showToast('Enter a stock item name and unit.', 'warning');
+    if (!name || !unit || !category) {
+      showToast('Enter a stock item name, category, and stock unit.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(purchaseFactor) || purchaseFactor <= 0) {
+      showToast('Enter a positive stock-unit conversion.', 'warning');
+      return;
+    }
+    if (trackBatches && openingBatches.some(batch => batch.purchase_quantity > 0 && !batch.expires_at)) {
+      showToast('Enter an expiration date for every starting batch with stock.', 'warning');
       return;
     }
     if (INVENTORY.some(item => item.name.trim().toLowerCase() === name.toLowerCase() && item.unit.trim().toLowerCase() === unit.toLowerCase())) {
       showToast('That stock item already exists. Select it in the recipe and restock it from Inventory.', 'warning');
       return;
     }
-    if (isAddon && (!addonName || Number(document.getElementById('quick-addon-quantity').value) <= 0)) {
-      showToast('Enter the add-on name and stock portion.', 'warning');
+    if (isAddon && (!addonName || !document.getElementById('quick-addon-measure').value.trim() || Number(document.getElementById('quick-addon-default-qty').value) <= 0 || Number(document.getElementById('quick-addon-quantity').value) <= 0)) {
+      showToast('Enter the add-on name, customer unit, default amount, and stock portion.', 'warning');
       return;
     }
     const button = document.getElementById('quick-stock-save');
@@ -698,14 +912,21 @@ layoutHeader('Ordering');
     button.textContent = 'Saving…';
     const data = new FormData();
     data.append('name', name);
+    data.append('category', category);
     data.append('unit', unit);
-    data.append('quantity_on_hand', document.getElementById('quick-stock-quantity').value || '0');
+    data.append('purchase_unit', purchaseUnit);
+    data.append('purchase_to_stock_factor', String(purchaseFactor));
+    data.append('batch_tracking_enabled', trackBatches ? '1' : '0');
+    data.append('opening_batches', JSON.stringify(openingBatches));
     data.append('reorder_level', document.getElementById('quick-stock-reorder').value || '0');
     data.append('cost_per_unit', document.getElementById('quick-stock-cost').value || '0');
     data.append('is_addon', isAddon ? '1' : '0');
     data.append('addon_name', addonName);
     data.append('addon_price', document.getElementById('quick-addon-price').value || '0');
     data.append('addon_quantity_per_unit', document.getElementById('quick-addon-quantity').value || '0');
+    data.append('addon_measurement_unit', document.getElementById('quick-addon-measure').value.trim() || 'serving');
+    data.append('addon_default_quantity', document.getElementById('quick-addon-default-qty').value || '1');
+    data.append('addon_description', document.getElementById('quick-addon-description').value.trim());
     data.append('csrf_token', '<?= csrfToken() ?>');
     fetch('<?= e(APP_URL) ?>/api/save_inventory_item.php', {
       method: 'POST',
@@ -715,7 +936,11 @@ layoutHeader('Ordering');
       INVENTORY.push({
         id: Number(result.item.id),
         name: result.item.name,
-        unit: result.item.unit
+        unit: result.item.unit,
+        category: result.item.category,
+        purchase_unit: purchaseUnit,
+        purchase_to_stock_factor: purchaseFactor,
+        recipe_units: compatibleRecipeUnitsForItem({unit: result.item.unit, purchase_unit: purchaseUnit})
       });
       INVENTORY.sort((a, b) => a.name.localeCompare(b.name));
       recipeRows = collectRecipeRows();
@@ -731,11 +956,22 @@ layoutHeader('Ordering');
         addonSelection.push(Number(result.addon.id));
         renderAddons();
       }
-      ['quick-stock-name', 'quick-stock-unit'].forEach(id => document.getElementById(id).value = '');
-      ['quick-stock-quantity', 'quick-stock-reorder', 'quick-stock-cost', 'quick-addon-price'].forEach(id => document.getElementById(id).value = '0');
+      ['quick-stock-name', 'quick-stock-unit', 'quick-stock-purchase-unit'].forEach(id => document.getElementById(id).value = '');
+      document.getElementById('quick-stock-factor').value = '1';
+      document.getElementById('quick-stock-track-batches').checked = false;
+      const firstQuickBatch = document.querySelector('#quick-opening-batches .quick-opening-batch');
+      firstQuickBatch.querySelector('.quick-batch-quantity').value = '0';
+      firstQuickBatch.querySelector('.quick-batch-expiry').value = '';
+      document.querySelectorAll('#quick-opening-batches .quick-opening-batch:not(:first-child)').forEach(row => row.remove());
+      updateQuickBatchButtons();
+      ['quick-stock-reorder', 'quick-stock-cost', 'quick-addon-price'].forEach(id => document.getElementById(id).value = '0');
       document.getElementById('quick-stock-is-addon').checked = false;
       document.getElementById('quick-addon-name').value = '';
+      document.getElementById('quick-addon-measure').value = '';
+      document.getElementById('quick-addon-default-qty').value = '1';
+      document.getElementById('quick-addon-description').value = '';
       document.getElementById('quick-addon-quantity').value = '0.010';
+      updateQuickStockLabels();
       toggleQuickAddonFields();
       showToast(`${name} added. Enter its amount per serving in the recipe.`, 'success');
     }).catch(error => showToast(error.message || 'Could not save the stock item.', 'error')).finally(() => {
@@ -754,6 +990,8 @@ layoutHeader('Ordering');
     wrap.hidden = false;
   });
   renderRecipeRows();
+  updateQuickBatchButtons();
+  updateQuickStockLabels();
   renderAddons();
 </script>
 <?php layoutFooter(); ?>

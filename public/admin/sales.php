@@ -33,17 +33,21 @@ $pendingRefunds = (int) $stmt->fetchColumn();
 // One period selector drives both sections below, so "Monthly" always
 // means the same date range in the totals card and the best-sellers list.
 $period = $_GET['period'] ?? 'daily';
-if (!in_array($period, ['daily', 'monthly', 'quarterly', 'yearly'], true)) $period = 'daily';
+if (!in_array($period, ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'], true)) $period = 'daily';
 
 // How far back an admin can step through this period, so "view previous
 // periods" stays a quick comparison tool rather than an unbounded
-// historical report browser: 2 weeks of days, 6 months, 4 quarters
-// (a year), or 3 years back.
-$maxOffset = ['daily' => 14, 'monthly' => 6, 'quarterly' => 4, 'yearly' => 3][$period];
+// historical report browser: 2 weeks of days, 12 weeks, 6 months,
+// 4 quarters (a year), or 3 years back.
+$maxOffset = ['daily' => 14, 'weekly' => 12, 'monthly' => 6, 'quarterly' => 4, 'yearly' => 3][$period];
 $offset    = max(0, min((int) ($_GET['offset'] ?? 0), $maxOffset));
 
 $now = new DateTime();
 switch ($period) {
+  case 'weekly':
+    $now->modify('monday this week')->setTime(0, 0, 0);
+    $now->modify("-{$offset} weeks");
+    break;
   case 'monthly':
     $now->modify("-{$offset} months");
     break;
@@ -61,6 +65,14 @@ switch ($period) {
 $qStartMonth = ((int) ceil(((int) $now->format('n')) / 3) - 1) * 3 + 1;
 
 switch ($period) {
+  case 'weekly':
+    $weekEnd = (clone $now)->modify('+6 days');
+    $rangeStart = $now->format('Y-m-d 00:00:00');
+    $rangeEnd = $weekEnd->format('Y-m-d 23:59:59');
+    $periodLabel = $now->format('Y') === $weekEnd->format('Y')
+      ? $now->format('M j') . ' – ' . $weekEnd->format('M j, Y')
+      : $now->format('M j, Y') . ' – ' . $weekEnd->format('M j, Y');
+    break;
   case 'monthly':
     $rangeStart  = $now->format('Y-m-01 00:00:00');
     $rangeEnd    = $now->format('Y-m-t 23:59:59');
@@ -94,9 +106,21 @@ $periodCount = (int) $periodRow['cnt'];
 $periodAvg   = $periodCount > 0 ? $periodTotal / $periodCount : 0;
 
 // Chart granularity changes with the period: hours within a day, days
-// within a month, months within a quarter/year — always the natural
+// within a week/month, months within a quarter/year — always the natural
 // breakdown for that span rather than one fixed bucket size.
 switch ($period) {
+  case 'weekly':
+    $buckets = [];
+    for ($day = 0; $day < 7; $day++) {
+      $date = (clone $now)->modify("+{$day} days")->format('Y-m-d');
+      $buckets[$date] = 0.0;
+    }
+    $stmt = $db->prepare("SELECT DATE(created_at) k, SUM(total_amount) t FROM orders WHERE created_at BETWEEN ? AND ? AND status!='cancelled' GROUP BY k");
+    $stmt->execute([$rangeStart, $rangeEnd]);
+    foreach ($stmt->fetchAll() as $r) if (array_key_exists($r['k'], $buckets)) $buckets[$r['k']] = (float) $r['t'];
+    $reportChartLabels = array_map(fn($date) => date('D', strtotime($date)), array_keys($buckets));
+    $reportChartData = array_values($buckets);
+    break;
   case 'monthly':
     $daysInMonth = (int) $now->format('t');
     $buckets = array_fill(1, $daysInMonth, 0.0);
@@ -387,7 +411,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     </div>
   </div>
   <div class="tab-bar">
-    <?php foreach (['daily' => 'Daily', 'monthly' => 'Monthly', 'quarterly' => 'Quarterly', 'yearly' => 'Yearly'] as $p => $l): ?>
+    <?php foreach (['daily' => 'Daily', 'weekly' => 'Weekly', 'monthly' => 'Monthly', 'quarterly' => 'Quarterly', 'yearly' => 'Yearly'] as $p => $l): ?>
       <a href="?period=<?= $p ?>" class="tab-btn <?= $period === $p ? 'active' : '' ?>"><?= $l ?></a>
     <?php endforeach; ?>
   </div>

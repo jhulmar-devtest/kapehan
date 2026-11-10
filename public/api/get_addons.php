@@ -15,8 +15,9 @@ $productId = isset($_GET['product_id']) ? (int)$_GET['product_id'] : null;
 try {
   if ($productId) {
     $stmt = $db->prepare("
-            SELECT a.id, a.name, a.price, a.status, i.name AS inventory_name, i.unit AS inventory_unit, ai.qty_per_unit,
-                   CASE WHEN pa.product_id IS NOT NULL THEN 1 ELSE 0 END AS is_checked
+            SELECT a.id, a.name, a.description, a.price, a.status, a.measurement_unit, a.default_quantity,
+                   i.name AS inventory_name, i.unit AS inventory_unit, ai.qty_per_unit,
+                   CASE WHEN pa.is_recommended = 1 THEN 1 ELSE 0 END AS is_checked
             FROM addons a
             INNER JOIN addon_ingredients ai ON ai.addon_id = a.id
             INNER JOIN inventory_items i ON i.id = ai.inventory_item_id
@@ -28,11 +29,11 @@ try {
     $addons = $stmt->fetchAll();
   } else {
     $stmt = $db->query("
-            SELECT a.id, a.name, a.price, a.status,
-                   GROUP_CONCAT(DISTINCT CONCAT(i.name, ' · ', FORMAT(ai.qty_per_unit, 3), ' ', i.unit) ORDER BY i.name SEPARATOR ', ') AS stock_summary,
+            SELECT a.id, a.name, a.description, a.price, a.status, a.measurement_unit, a.default_quantity,
+                   GROUP_CONCAT(DISTINCT CONCAT(i.name, ' · ', FORMAT(ai.qty_per_unit, 3), ' ', i.unit, ' per customer unit') ORDER BY i.name SEPARATOR ', ') AS stock_summary,
                    COUNT(DISTINCT ai.inventory_item_id) AS stock_item_count,
                    COUNT(DISTINCT CASE WHEN i.archived_at IS NULL THEN ai.inventory_item_id END) AS active_stock_item_count,
-                   COUNT(DISTINCT CASE WHEN p.archived_at IS NULL AND c.archived_at IS NULL THEN pa.product_id END) AS product_count
+                   COUNT(DISTINCT CASE WHEN p.archived_at IS NULL AND c.archived_at IS NULL AND pa.is_recommended = 1 THEN pa.product_id END) AS product_count
             FROM addons a
             LEFT JOIN addon_ingredients ai ON ai.addon_id = a.id
             LEFT JOIN inventory_items i ON i.id = ai.inventory_item_id
@@ -40,7 +41,7 @@ try {
             LEFT JOIN products p ON p.id = pa.product_id
             LEFT JOIN categories c ON c.id = p.category_id
             WHERE a.archived_at IS NULL
-            GROUP BY a.id, a.name, a.price, a.status
+            GROUP BY a.id, a.name, a.description, a.price, a.status, a.measurement_unit, a.default_quantity
             ORDER BY a.name
         ");
     $addons = $stmt->fetchAll();
@@ -51,7 +52,10 @@ try {
     'addons' => array_map(fn($a) => [
       'id'         => (int)$a['id'],
       'name'       => $a['name'],
+      'description' => $a['description'],
       'price'      => (float)$a['price'],
+      'measurement_unit' => (string) $a['measurement_unit'],
+      'default_quantity' => (float) $a['default_quantity'],
       'status'     => $a['status'],
       'inventory_name' => $a['inventory_name'] ?? null,
       'inventory_unit' => $a['inventory_unit'] ?? null,

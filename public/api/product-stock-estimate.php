@@ -25,12 +25,15 @@ $addonIds = $_GET['addon_ids'] ?? [];
 if (!is_array($addonIds)) $addonIds = [$addonIds];
 $sizeLabel = $_GET['size_label'] ?? '';
 if (!is_string($sizeLabel)) $sizeLabel = '';
+$addonQuantities = $_GET['addon_quantities'] ?? [];
+if (!is_array($addonQuantities)) $addonQuantities = [];
 try {
   $estimate = inventoryProductStockEstimate(
     Database::getInstance(),
     $productId,
     sanitizeString($sizeLabel, 30),
-    $addonIds
+    $addonIds,
+    $addonQuantities
   );
   echo json_encode(['success' => true] + $estimate);
 } catch (RuntimeException $e) {

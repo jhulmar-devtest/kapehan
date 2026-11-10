@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../../config/init.php';
+require_once __DIR__ . '/../../includes/order-pricing.php';
 requireRole(ROLE_CASHIER);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
@@ -9,28 +10,54 @@ function walkinPrepQueue(PDO $db): array
 {
   $rows = $db->query(
     "SELECT o.id, o.order_number, o.total_amount, o.created_at,
-            TIMESTAMPDIFF(SECOND, o.created_at, NOW()) AS elapsed_seconds,
-            GROUP_CONCAT(
-              CONCAT(od.quantity, '× ', p.name,
-                IF(od.customization_note IS NOT NULL AND od.customization_note != '', CONCAT(' (', od.customization_note, ')'), ''))
-              ORDER BY od.id SEPARATOR ' · '
-            ) AS items
+            TIMESTAMPDIFF(SECOND, o.created_at, NOW()) AS elapsed_seconds
        FROM orders o
-       JOIN order_details od ON od.order_id = o.id
-       JOIN products p ON p.id = od.product_id
       WHERE o.order_type = 'walk-in'
         AND o.status = 'claimed'
         AND o.walkin_prep_status = 'preparing'
-      GROUP BY o.id, o.order_number, o.total_amount, o.created_at
       ORDER BY o.created_at ASC, o.id ASC"
   )->fetchAll(PDO::FETCH_ASSOC);
-  foreach ($rows as &$row) {
+
+  if (!$rows) return [];
+  $orders = [];
+  foreach ($rows as $row) {
     $row['id'] = (int) $row['id'];
     $row['total_amount'] = (float) $row['total_amount'];
     $row['elapsed_seconds'] = max(0, (int) $row['elapsed_seconds']);
+    $row['items'] = [];
+    $orders[$row['id']] = $row;
   }
-  unset($row);
-  return $rows;
+
+  $orderIds = array_keys($orders);
+  $detailsStmt = $db->prepare(
+    'SELECT od.id AS detail_id, od.order_id, od.quantity, od.customization_note, p.name
+       FROM order_details od
+       JOIN products p ON p.id = od.product_id
+      WHERE od.order_id IN (' . implode(',', array_fill(0, count($orderIds), '?')) . ')
+      ORDER BY od.order_id, od.id'
+  );
+  $detailsStmt->execute($orderIds);
+  $details = attachOrderLineAddonSnapshots($db, $detailsStmt->fetchAll(PDO::FETCH_ASSOC));
+  foreach ($details as $detail) {
+    $addons = array_map(static fn($addon) => [
+      'name' => (string) $addon['addon_name_snapshot'],
+      'unit' => (string) $addon['measurement_unit_snapshot'],
+      'measurement_amount' => (float) $addon['measurement_amount_snapshot'],
+      'quantity_per_product' => (int) $addon['quantity_per_product'],
+    ], $detail['addons'] ?? []);
+    $note = trim((string) ($detail['customization_note'] ?? ''));
+    if ($addons) {
+      $noteParts = array_filter(array_map('trim', explode(' · ', $note)), static fn($part) => $part !== '' && !str_starts_with($part, '+'));
+      $note = implode(' · ', $noteParts);
+    }
+    $orders[(int) $detail['order_id']]['items'][] = [
+      'name' => (string) $detail['name'],
+      'quantity' => (int) $detail['quantity'],
+      'customization' => $note,
+      'addons' => $addons,
+    ];
+  }
+  return array_values($orders);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {

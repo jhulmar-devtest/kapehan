@@ -28,9 +28,12 @@ function priceOrderLine(PDO $db, array $item): array
   }
 
   $addonIds = $item['addon_ids'] ?? [];
+  $addonQuantities = $item['addon_quantities'] ?? [];
+  if (!is_array($addonQuantities)) $addonQuantities = [];
   if (!is_array($addonIds)) $addonIds = [];
-  // Accept old saved carts during rollout, but resolve names only against the
-  // product's currently assigned add-ons and still price them from the DB.
+  // Accept old saved carts during rollout, but resolve add-ons only against
+  // the active catalog and still price them from the DB. Product assignments
+  // mark recommendations; they do not restrict customer experimentation.
   if (!$addonIds && !empty($item['addons']) && is_array($item['addons'])) {
     $addonIds = array_map('strval', $item['addons']);
   }
@@ -38,11 +41,13 @@ function priceOrderLine(PDO $db, array $item): array
   $addons = [];
   if ($addonIds) {
     $choices = $db->prepare(
-      "SELECT a.id, a.name, a.price
-         FROM addons a JOIN product_addons pa ON pa.addon_id = a.id
-        WHERE pa.product_id = ? AND a.status = 'active' AND a.archived_at IS NULL"
+      "SELECT a.id, a.name, a.price, a.measurement_unit,
+              a.default_quantity AS default_quantity
+         FROM addons a
+        WHERE a.status = 'active' AND a.archived_at IS NULL
+          AND EXISTS (SELECT 1 FROM addon_ingredients ai WHERE ai.addon_id = a.id)"
     );
-    $choices->execute([$productId]);
+    $choices->execute();
     $allowed = [];
     foreach ($choices->fetchAll(PDO::FETCH_ASSOC) as $choice) {
       $allowed[(string) $choice['id']] = $choice;
@@ -51,8 +56,13 @@ function priceOrderLine(PDO $db, array $item): array
     foreach ($addonIds as $addonKey) {
       if (!isset($allowed[$addonKey])) throw new RuntimeException('An add-on is no longer available for ' . $product['name'] . '.');
       $choice = $allowed[$addonKey];
+      $selectedQuantity = $addonQuantities[(string) $choice['id']] ?? $addonQuantities[(int) $choice['id']] ?? 1;
+      if (!is_numeric($selectedQuantity) || (float) $selectedQuantity < 1 || (float) $selectedQuantity > 20 || (int) $selectedQuantity != (float) $selectedQuantity) {
+        throw new RuntimeException('Add-on quantity must be a whole number between 1 and 20.');
+      }
+      $selectedQuantity = (int) $selectedQuantity;
       $recipe = $db->prepare(
-        'SELECT ai.inventory_item_id, ai.qty_per_unit, i.name
+        'SELECT ai.inventory_item_id, ai.qty_per_unit, ai.recipe_unit, i.name
            FROM addon_ingredients ai JOIN inventory_items i ON i.id = ai.inventory_item_id
           WHERE ai.addon_id = ?'
       );
@@ -63,16 +73,21 @@ function priceOrderLine(PDO $db, array $item): array
         'id' => (int) $choice['id'],
         'name' => $choice['name'],
         'price' => (float) $choice['price'],
+        'measurement_unit' => (string) $choice['measurement_unit'],
+        'quantity' => $selectedQuantity,
+        'default_quantity' => (float) $choice['default_quantity'],
         'ingredients' => array_map(static fn($row) => [
           'inventory_item_id' => (int) $row['inventory_item_id'],
           'inventory_item_name' => $row['name'],
-          'qty_per_addon' => (float) $row['qty_per_unit'],
+          'qty_per_addon' => (float) $row['qty_per_unit'] * (float) $choice['default_quantity'],
+          'recipe_unit' => (string) ($row['recipe_unit'] ?? ''),
         ], $ingredients),
       ];
     }
   }
 
-  $price = round((float) $product['price'] + $sizeAdjustment + array_sum(array_column($addons, 'price')), 2);
+  $addonTotal = array_sum(array_map(static fn($addon) => (float) $addon['price'] * (int) $addon['quantity'], $addons));
+  $price = round((float) $product['price'] + $sizeAdjustment + $addonTotal, 2);
   // Client prices are comparison-only: they let us stop checkout when the
   // catalog changed while the cart was open, but never determine the charge.
   $displayedPrice = $item['displayed_price'] ?? $item['unit_price'] ?? $item['price'] ?? null;
@@ -83,7 +98,7 @@ function priceOrderLine(PDO $db, array $item): array
   if ($size !== '') $notes[] = $size;
   $sugar = trim((string) ($item['sugar'] ?? ''));
   if ($sugar !== '') $notes[] = sanitizeString($sugar, 30);
-  if ($addons) $notes[] = '+' . implode(', +', array_column($addons, 'name'));
+  if ($addons) $notes[] = '+' . implode(', +', array_map(static fn($addon) => $addon['name'] . ' ' . $addon['quantity'] . ' ' . $addon['measurement_unit'], $addons));
   $customNote = trim((string) ($item['custom_note'] ?? $item['customNote'] ?? $item['note'] ?? ''));
   if ($customNote !== '') $notes[] = sanitizeString($customNote, 180);
 
@@ -102,18 +117,42 @@ function saveOrderLineAddonSnapshots(PDO $db, int $detailId, array $addons): voi
 {
   if (!$addons) return;
   $addOnStmt = $db->prepare(
-    'INSERT INTO order_detail_addons (order_detail_id, addon_id, addon_name_snapshot, price_at_time, quantity_per_product)
-     VALUES (?, ?, ?, ?, 1)'
+    'INSERT INTO order_detail_addons (order_detail_id, addon_id, addon_name_snapshot, measurement_unit_snapshot, measurement_amount_snapshot, price_at_time, subtotal_at_time, quantity_per_product)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   );
   $ingredientStmt = $db->prepare(
-    'INSERT INTO order_detail_addon_ingredients (order_detail_addon_id, inventory_item_id, inventory_item_name_snapshot, qty_per_addon)
-     VALUES (?, ?, ?, ?)'
+    'INSERT INTO order_detail_addon_ingredients (order_detail_addon_id, inventory_item_id, inventory_item_name_snapshot, qty_per_addon, recipe_unit)
+     VALUES (?, ?, ?, ?, ?)'
   );
   foreach ($addons as $addon) {
-    $addOnStmt->execute([$detailId, $addon['id'], $addon['name'], $addon['price']]);
+    $addOnStmt->execute([$detailId, $addon['id'], $addon['name'], $addon['measurement_unit'], $addon['default_quantity'], $addon['price'], round((float)$addon['price'] * (int)$addon['quantity'], 2), $addon['quantity']]);
     $addonLineId = (int) $db->lastInsertId();
     foreach ($addon['ingredients'] as $ingredient) {
-      $ingredientStmt->execute([$addonLineId, $ingredient['inventory_item_id'], $ingredient['inventory_item_name'], $ingredient['qty_per_addon']]);
+      $ingredientStmt->execute([$addonLineId, $ingredient['inventory_item_id'], $ingredient['inventory_item_name'], $ingredient['qty_per_addon'], $ingredient['recipe_unit'] ?: null]);
     }
   }
+}
+
+/** Attach immutable add-on snapshots to receipt/order detail rows. */
+function attachOrderLineAddonSnapshots(PDO $db, array $items): array
+{
+  $detailIds = array_values(array_unique(array_filter(array_map(static fn($item) => (int) ($item['detail_id'] ?? 0), $items))));
+  if (!$detailIds) return $items;
+  $map = [];
+  try {
+    $stmt = $db->prepare(
+      'SELECT order_detail_id, addon_name_snapshot, measurement_unit_snapshot, measurement_amount_snapshot,
+              price_at_time, subtotal_at_time, quantity_per_product
+         FROM order_detail_addons
+        WHERE order_detail_id IN (' . implode(',', array_fill(0, count($detailIds), '?')) . ')
+        ORDER BY id'
+    );
+    $stmt->execute($detailIds);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $addon) $map[(int) $addon['order_detail_id']][] = $addon;
+  } catch (Throwable $e) {
+    // Pre-snapshot legacy installations continue to show the customization note.
+  }
+  foreach ($items as &$item) $item['addons'] = $map[(int) ($item['detail_id'] ?? 0)] ?? [];
+  unset($item);
+  return $items;
 }

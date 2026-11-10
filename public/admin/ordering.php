@@ -10,8 +10,9 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
 {
   $rawItemIds = $_POST['recipe_item_ids'] ?? [];
   $rawQuantities = $_POST['recipe_quantities'] ?? [];
+  $rawRecipeUnits = $_POST['recipe_units'] ?? [];
   $rawAddonIds = $_POST['setup_addon_ids'] ?? [];
-  if (!is_array($rawItemIds) || !is_array($rawQuantities) || !is_array($rawAddonIds)) {
+  if (!is_array($rawItemIds) || !is_array($rawQuantities) || !is_array($rawRecipeUnits) || !is_array($rawAddonIds)) {
     throw new RuntimeException('The stock or add-on setup was not submitted correctly. Please try again.');
   }
 
@@ -19,10 +20,14 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
     ? $db->query("SELECT id, label FROM size_options WHERE is_active = 1 AND archived_at IS NULL ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC)
     : [];
   $validSizes = array_column($sizeOptions, 'label');
-  $validItemIds = array_fill_keys(array_map('intval', $db->query('SELECT id FROM inventory_items WHERE archived_at IS NULL')->fetchAll(PDO::FETCH_COLUMN)), true);
+  $inventoryConfigs = $db->query('SELECT id, unit, purchase_unit, purchase_to_stock_factor FROM inventory_items WHERE archived_at IS NULL')->fetchAll(PDO::FETCH_ASSOC);
+  $inventoryById = [];
+  foreach ($inventoryConfigs as $inventoryConfig) $inventoryById[(int) $inventoryConfig['id']] = $inventoryConfig;
+  $validItemIds = array_fill_keys(array_keys($inventoryById), true);
   $recipeRows = [];
   $seenItems = [];
   $quantitiesBySize = is_array($rawQuantities) ? $rawQuantities : [];
+  $unitsBySize = $rawRecipeUnits;
 
   foreach (array_values($rawItemIds) as $index => $rawItemId) {
     $itemId = filter_var($rawItemId, FILTER_VALIDATE_INT);
@@ -32,15 +37,22 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
     }
     if (isset($seenItems[$itemId])) throw new RuntimeException('Each stock item can only appear once in a recipe.');
     $seenItems[$itemId] = true;
+    $inventoryItem = $inventoryById[$itemId];
+    $compatibleUnits = inventoryCompatibleRecipeUnits($inventoryItem);
 
     $defaultRaw = $quantitiesBySize['default'][$index] ?? '';
     $defaultRaw = is_scalar($defaultRaw) ? trim((string) $defaultRaw) : '';
+    $defaultUnitRaw = $unitsBySize['default'][$index] ?? $inventoryItem['unit'];
+    $defaultUnit = is_scalar($defaultUnitRaw) ? sanitizeString((string) $defaultUnitRaw, 20) : '';
     $rowValues = [];
     if ($defaultRaw !== '') {
       if (!is_numeric($defaultRaw) || (float) $defaultRaw <= 0 || (float) $defaultRaw > 999999999) {
         throw new RuntimeException('Default recipe amounts must be greater than zero.');
       }
-      $rowValues[''] = round((float) $defaultRaw, 3);
+      if (!in_array($defaultUnit, $compatibleUnits, true)) throw new RuntimeException('Choose a valid measurement unit for each stock recipe amount.');
+      $amount = round((float) $defaultRaw, 3);
+      inventoryQuantityInStockUnit($db, $itemId, $amount, $defaultUnit);
+      $rowValues[''] = ['amount' => $amount, 'unit' => $defaultUnit];
     }
 
     foreach ($sizeOptions as $sizeOption) {
@@ -52,11 +64,16 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
       if (!is_numeric($raw) || (float) $raw < 0 || (float) $raw > 999999999) {
         throw new RuntimeException('Size-specific recipe amounts must be zero or greater.');
       }
-      $rowValues[(string) $label] = round((float) $raw, 3);
+      $unitRaw = $unitsBySize[$key][$index] ?? $defaultUnit;
+      $recipeUnit = is_scalar($unitRaw) ? sanitizeString((string) $unitRaw, 20) : '';
+      if (!in_array($recipeUnit, $compatibleUnits, true)) throw new RuntimeException('Choose a valid measurement unit for each size recipe amount.');
+      $amount = round((float) $raw, 3);
+      inventoryQuantityInStockUnit($db, $itemId, $amount, $recipeUnit);
+      $rowValues[(string) $label] = ['amount' => $amount, 'unit' => $recipeUnit];
     }
 
-    foreach ($rowValues as $sizeLabel => $amount) {
-      $recipeRows[] = [$itemId, $sizeLabel, $amount];
+    foreach ($rowValues as $sizeLabel => $recipeValue) {
+      $recipeRows[] = [$itemId, $sizeLabel, $recipeValue['amount'], $recipeValue['unit']];
     }
   }
 
@@ -84,15 +101,15 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
       ->execute(array_merge([$productId], array_values($validSizes)));
   }
   $insertRecipe = $db->prepare(
-    'INSERT INTO product_ingredients (product_id, inventory_item_id, size_label, qty_per_unit) VALUES (?, ?, ?, ?)'
+    'INSERT INTO product_ingredients (product_id, inventory_item_id, size_label, recipe_unit, qty_per_unit) VALUES (?, ?, ?, ?, ?)'
   );
-  foreach ($recipeRows as [$itemId, $sizeLabel, $amount]) {
-    $insertRecipe->execute([$productId, $itemId, $sizeLabel, $amount]);
+  foreach ($recipeRows as [$itemId, $sizeLabel, $amount, $recipeUnit]) {
+    $insertRecipe->execute([$productId, $itemId, $sizeLabel, $recipeUnit, $amount]);
   }
 
   $db->prepare('DELETE FROM product_addons WHERE product_id = ?')->execute([$productId]);
   if ($addonIds) {
-    $insertAddon = $db->prepare('INSERT INTO product_addons (product_id, addon_id) VALUES (?, ?)');
+    $insertAddon = $db->prepare("INSERT INTO product_addons (product_id, addon_id, is_recommended, is_available, default_quantity, sort_order) SELECT ?, id, 1, 1, default_quantity, 9999 FROM addons WHERE id = ? AND status = 'active' AND archived_at IS NULL");
     foreach ($addonIds as $addonId) $insertAddon->execute([$productId, $addonId]);
   }
 }
@@ -150,15 +167,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['_method']) && $_POST[
   redirect(APP_URL . '/admin/ordering.php');
 }
 
-// ---- Handle TOGGLE availability ----
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_id'])) {
-  verifyCsrf();
-  $id = (int)$_POST['toggle_id'];
-  $db->prepare("UPDATE products SET is_available = NOT is_available WHERE id=? AND archived_at IS NULL")->execute([$id]);
-  flash('global', 'Product availability updated.', 'success');
-  redirect(APP_URL . '/admin/ordering.php');
-}
-
 // ---- Handle ADD / EDIT ----
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_product'])) {
   verifyCsrf();
@@ -171,6 +179,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_product'])) {
   $desc     = sanitizeString($_POST['description'] ?? '', 500);
   $hasSizes  = isset($_POST['has_sizes'])  ? 1 : 0;
   $hasSugar  = isset($_POST['has_sugar'])  ? 1 : 0;
+  $isAvailable = isset($_POST['is_available']) ? 1 : 0;
+  $isSignature = isset($_POST['is_signature']) ? 1 : 0;
+  $isNewArrival = isset($_POST['is_new_arrival']) ? 1 : 0;
 
   $validCategory = $db->prepare('SELECT 1 FROM categories WHERE id = ? AND archived_at IS NULL');
   $validCategory->execute([$catId]);
@@ -179,15 +190,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_product'])) {
     flashOldInput($_POST);
     redirect($productSetupUrl);
   }
-
-  $spotlightPinned = isset($_POST['spotlight_pinned']) ? 1 : 0;
-  $spotlightUntilRaw = trim($_POST['spotlight_pinned_until'] ?? '');
-  // Empty = pinned indefinitely (until unpinned by hand). Otherwise expect
-  // a <input type="date"> value and store it as end-of-day. Unpinned
-  // products never carry a stale expiry value.
-  $spotlightUntil = ($spotlightPinned && $spotlightUntilRaw !== '')
-    ? $spotlightUntilRaw . ' 23:59:59'
-    : null;
 
   if (empty($name) || $catId < 1 || $price <= 0) {
     flash('global', 'Please fill in all required fields.', 'error');
@@ -249,20 +251,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_product'])) {
     if ($pid > 0) {
       // Edit existing product
       if ($newImageName) {
-        $db->prepare("UPDATE products SET name=?,category_id=?,price=?,description=?,image_path=?,has_sizes=?,has_sugar=?,spotlight_pinned=?,spotlight_pinned_until=? WHERE id=?")
-          ->execute([$name, $catId, $price, $desc, $newImageName, $hasSizes, $hasSugar, $spotlightPinned, $spotlightUntil, $pid]);
+        $db->prepare("UPDATE products SET name=?,category_id=?,price=?,description=?,image_path=?,has_sizes=?,has_sugar=?,is_available=?,is_signature=?,is_new_arrival=? WHERE id=?")
+          ->execute([$name, $catId, $price, $desc, $newImageName, $hasSizes, $hasSugar, $isAvailable, $isSignature, $isNewArrival, $pid]);
       } else {
         // Keep the existing image
-        $db->prepare("UPDATE products SET name=?,category_id=?,price=?,description=?,has_sizes=?,has_sugar=?,spotlight_pinned=?,spotlight_pinned_until=? WHERE id=?")
-          ->execute([$name, $catId, $price, $desc, $hasSizes, $hasSugar, $spotlightPinned, $spotlightUntil, $pid]);
+        $db->prepare("UPDATE products SET name=?,category_id=?,price=?,description=?,has_sizes=?,has_sugar=?,is_available=?,is_signature=?,is_new_arrival=? WHERE id=?")
+          ->execute([$name, $catId, $price, $desc, $hasSizes, $hasSugar, $isAvailable, $isSignature, $isNewArrival, $pid]);
       }
       $savedProductId = $pid;
       $action = 'edit_product';
       $successMessage = 'Product and setup saved.';
     } else {
       // Add product
-      $db->prepare("INSERT INTO products (name,category_id,price,description,image_path,has_sizes,has_sugar,spotlight_pinned,spotlight_pinned_until) VALUES (?,?,?,?,?,?,?,?,?)")
-        ->execute([$name, $catId, $price, $desc, $newImageName, $hasSizes, $hasSugar, $spotlightPinned, $spotlightUntil]);
+      $db->prepare("INSERT INTO products (name,category_id,price,description,image_path,has_sizes,has_sugar,is_available,is_signature,is_new_arrival) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        ->execute([$name, $catId, $price, $desc, $newImageName, $hasSizes, $hasSugar, $isAvailable, $isSignature, $isNewArrival]);
       $savedProductId = (int) $db->lastInsertId();
       $action = 'add_product';
       $successMessage = 'Product and setup saved.';
@@ -474,7 +476,7 @@ $imgBase = APP_URL . '/../uploads/products/';
 $sizeOptions = $db->query("SELECT * FROM size_options WHERE archived_at IS NULL ORDER BY sort_order, id")->fetchAll();
 $activeSizeCount = count(array_filter($sizeOptions, static fn($size) => (int)$size['is_active'] === 1));
 $nextSizeSortOrder = $sizeOptions ? max(array_map(static fn($size) => (int)$size['sort_order'], $sizeOptions)) + 1 : 1;
-layoutHeader('Ordering');
+layoutHeader('Menu');
 ?>
 
 <div class="page-header">
@@ -515,7 +517,7 @@ layoutHeader('Ordering');
 </style>
 
 <!-- ══════════════ Sub-tabs (item 13) ══════════════ -->
-<div class="tab-bar mb-4" id="orderingSubTabs">
+<div class="tab-bar menu-tab-bar mb-4" id="orderingSubTabs">
   <button type="button" class="tab-btn <?= $activeSubtab === 'products' ? 'active' : '' ?>" data-subtab="products" onclick="switchOrderingTab('products')">
     <i class="fa-solid fa-mug-hot"></i> Products
   </button>
@@ -526,29 +528,63 @@ layoutHeader('Ordering');
     <i class="fa-solid fa-ruler"></i> Drink Sizes &amp; Pricing
   </button>
   <button type="button" class="tab-btn" onclick="openAddonsListModal()">
-    <i class="fa-solid fa-layer-group"></i> Add-on Catalog
+    <i class="fa-solid fa-layer-group"></i> Add-ons
   </button>
 </div>
 
 <div id="ordering-tab-products" style="<?= $activeSubtab === 'products' ? '' : 'display:none' ?>">
   <style>
+    .menu-tab-bar {
+      display:flex;
+      flex-wrap:nowrap;
+      gap:5px;
+      overflow-x:auto;
+      padding:6px;
+      border:1px solid var(--border-color);
+      border-radius:var(--radius-lg);
+      background:var(--surface-raised);
+      scrollbar-width:thin;
+    }
+    #orderingSubTabs .tab-btn {
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      gap:8px;
+      flex:0 0 auto;
+      min-height:40px;
+      padding:0 14px;
+      border:1px solid transparent;
+      border-radius:var(--radius-md);
+      color:var(--text-secondary);
+      white-space:nowrap;
+    }
+    #orderingSubTabs .tab-btn:hover { background:var(--surface-color); color:var(--text-color); }
+    #orderingSubTabs .tab-btn.active {
+      border-color:var(--border-color);
+      background:var(--surface-color);
+      color:var(--primary-color);
+      box-shadow:var(--shadow-xs);
+    }
+    .ordering-section-head { margin:0 0 18px; }
+    .ordering-section-head h2 { font-size:1.25rem; letter-spacing:-.02em; }
+    .ordering-section-head p { font-size:.84rem; }
     .ordering-summary-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 18px
+      gap: 12px;
+      margin-bottom: 18px;
     }
 
     .ordering-summary {
-      padding: 16px 18px;
+      padding: 15px 17px;
       display: flex;
       align-items: center;
       gap: 13px
     }
 
     .ordering-summary-icon {
-      width: 40px;
-      height: 40px;
+      width: 38px;
+      height: 38px;
       border-radius: 12px;
       display: grid;
       place-items: center;
@@ -575,13 +611,14 @@ layoutHeader('Ordering');
       justify-content: space-between;
       align-items: center;
       gap: 14px;
-      padding: 15px 18px;
-      border-bottom: 1px solid var(--border-color)
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-color);
+      background:var(--surface-raised);
     }
 
     .product-search {
       position: relative;
-      width: min(100%, 340px)
+      width: min(100%, 420px)
     }
 
     .product-search i {
@@ -608,8 +645,9 @@ layoutHeader('Ordering');
       align-items: center;
       gap: 8px;
       overflow-x: auto;
-      padding: 0 0 12px;
-      margin-bottom: 16px
+      padding: 0 0 10px;
+      margin-bottom: 14px;
+      scrollbar-width:thin;
     }
 
     .product-filter-label {
@@ -617,18 +655,21 @@ layoutHeader('Ordering');
       font-weight: 700;
       color: var(--text-muted);
       white-space: nowrap;
-      margin-right: 3px
+      margin-right: 4px;
+      text-transform:uppercase;
+      letter-spacing:.045em;
     }
 
     .product-filter-bar .tab-btn {
-      white-space: nowrap
+      white-space: nowrap;
+      border-radius:999px;
     }
 
     .product-cell {
       display: flex;
       align-items: center;
       gap: 12px;
-      min-width: 210px
+      min-width: 230px
     }
 
     .product-thumb {
@@ -657,6 +698,21 @@ layoutHeader('Ordering');
       white-space: nowrap
     }
 
+    .product-list-card { overflow:hidden; border:1px solid var(--border-color); }
+    .product-table-wrap { overflow-x:auto; }
+    .product-table-wrap .data-table { min-width:760px; margin:0; }
+    .product-table-wrap .data-table thead th { padding-top:12px; padding-bottom:12px; background:var(--surface-raised); color:var(--text-muted); font-size:.72rem; letter-spacing:.045em; text-transform:uppercase; }
+    .product-table-wrap .data-table tbody tr { transition:background-color .15s ease; }
+    .product-table-wrap .data-table tbody tr:hover:not([hidden]) { background:var(--surface-raised); }
+    .product-table-wrap .data-table tbody td { vertical-align:middle; }
+    .product-table-wrap .data-table th:nth-child(2) { min-width:140px; }
+    .product-table-wrap .data-table th:nth-child(3),.product-table-wrap .data-table th:nth-child(4),.product-table-wrap .data-table th:nth-child(5) { white-space:nowrap; }
+    .product-empty-state { display:grid; justify-items:center; gap:7px; padding:34px 18px; text-align:center; }
+    .product-empty-state > i { margin-bottom:2px; color:var(--primary-color); font-size:1.5rem; }
+    .product-empty-state strong { color:var(--text-color); font-size:.95rem; }
+    .product-empty-state small { max-width:420px; color:var(--text-muted); font-size:.8rem; }
+    .product-empty-actions { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:6px; }
+
     .product-status {
       display: flex;
       align-items: center;
@@ -668,9 +724,14 @@ layoutHeader('Ordering');
     }
 
     .product-status-copy {
-      display: grid;
-      gap: 3px
+      display: flex;
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
     }
+
+    .product-status-copy .badge { align-self:flex-start; width:max-content; max-width:100%; }
 
     .product-status-note {
       font-size: .72rem;
@@ -685,7 +746,7 @@ layoutHeader('Ordering');
 
     @media(max-width:760px) {
       .ordering-summary-grid {
-        grid-template-columns: 1fr
+        grid-template-columns: 1fr 1fr
       }
 
       .product-toolbar {
@@ -696,6 +757,17 @@ layoutHeader('Ordering');
       .product-search {
         width: 100%
       }
+      .ordering-section-head .page-header-actions { width:100%; }
+      .ordering-section-head .page-header-actions .btn { flex:1; }
+    }
+    @media(max-width:480px) {
+      .ordering-summary-grid { grid-template-columns:1fr; }
+      .ordering-summary { padding:12px 14px; }
+      #orderingSubTabs .tab-btn { min-height:38px; padding:0 11px; font-size:.8rem; }
+      #ordering-tab-categories .category-summary-grid,#ordering-tab-sizes .size-summary-grid { grid-template-columns:1fr; }
+    }
+    @media(min-width:481px) and (max-width:760px) {
+      #ordering-tab-categories .category-summary-grid,#ordering-tab-sizes .size-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
   </style>
   <div class="ordering-section-head">
@@ -740,26 +812,40 @@ layoutHeader('Ordering');
       <?php endif; ?>
     <?php endforeach; ?>
   </div>
-  <div class="card mb-4">
+  <div class="card product-list-card mb-4">
     <div class="product-toolbar">
       <label class="product-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" class="form-control" id="product-search" aria-label="Search products" placeholder="Search product name or description" autocomplete="off"></label>
       <span class="product-result-count" id="product-result-count"><?= count($products) ?> product<?= count($products) === 1 ? '' : 's' ?> shown</span>
     </div>
-    <div style="overflow-x:auto">
+    <div class="product-table-wrap">
       <table class="data-table">
         <thead>
           <tr>
             <th>Product</th>
             <th>Category</th>
             <th>Price</th>
-            <th>Order status</th>
+            <th>Availability</th>
             <th>Setup</th>
           </tr>
         </thead>
         <tbody>
           <?php if (empty($products)): ?>
             <tr>
-              <td colspan="5" style="text-align:center;padding:30px;color:var(--text-muted)">No products are in this view yet. Add a product to get started.</td>
+              <td colspan="5">
+                <div class="product-empty-state">
+                  <i class="fa-solid fa-mug-hot" aria-hidden="true"></i>
+                  <strong><?= $catFilter > 0 ? 'No products in this category yet' : 'No products yet' ?></strong>
+                  <small><?= $catFilter > 0 ? 'Try another category, or add a product to the menu.' : 'Add your first product to start building the café menu.' ?></small>
+                  <div class="product-empty-actions">
+                    <?php if ($catFilter > 0): ?><a class="btn btn-ghost btn-sm" href="?cat=0">View all products</a><?php endif; ?>
+                    <?php if (!empty($assignableCats)): ?>
+                      <a class="btn btn-primary btn-sm" href="<?= e(APP_URL) ?>/admin/product-setup.php"><i class="fa-solid fa-plus"></i> Add Product</a>
+                    <?php else: ?>
+                      <button type="button" class="btn btn-primary btn-sm" onclick="switchOrderingTab('categories');openCategoryModal()"><i class="fa-solid fa-folder-plus"></i> Create Category</button>
+                    <?php endif; ?>
+                  </div>
+                </div>
+              </td>
             </tr>
             <?php else: foreach ($products as $p): ?>
               <tr>
@@ -775,9 +861,6 @@ layoutHeader('Ordering');
                     <?php endif; ?>
                     <div>
                       <strong><?= e($p['name']) ?></strong>
-                      <?php if (!empty($p['spotlight_pinned'])): ?>
-                        <i class="fa-solid fa-star" title="Pinned to Spotlight" style="color:var(--accent-color);font-size:11px;margin-left:4px"></i>
-                      <?php endif; ?>
                       <?php if ($p['description']): ?>
                         <div class="product-description" title="<?= e($p['description']) ?>"><?= e($p['description']) ?></div>
                       <?php endif; ?>
@@ -786,25 +869,16 @@ layoutHeader('Ordering');
                 </td>
                 <td><?= e($p['cat_name']) ?></td>
                 <td><?= peso($p['price']) ?></td>
-                <td onclick="event.stopPropagation()">
-                  <form method="POST" style="display:inline">
-                    <?= csrfField() ?>
-                    <input type="hidden" name="toggle_id" value="<?= $p['id'] ?>">
-                    <div class="product-status"><label class="switch" title="Toggle product availability">
-                        <input type="checkbox" aria-label="Toggle availability for <?= e($p['name']) ?>" onchange="handleToggle(this)" <?= $p['is_available'] ? 'checked' : '' ?>>
-                        <span class="switch-slider"></span>
-                      </label>
-                      <div class="product-status-copy">
-                        <?php if ($p['is_available'] && !($stockAvailability[(int) $p['id']] ?? true)): ?>
-                          <span class="badge badge-cancelled">Low stock</span><span class="product-status-note">Recipe stock is short</span>
-                        <?php elseif (!$p['is_available']): ?>
-                          <span class="badge badge-cancelled">Paused</span>
-                        <?php else: ?>
-                          <span class="badge badge-ready">Available</span>
-                        <?php endif; ?>
-                      </div>
-                    </div>
-                  </form>
+                <td>
+                  <div class="product-status-copy">
+                    <?php if ($p['is_available'] && !($stockAvailability[(int) $p['id']] ?? true)): ?>
+                      <span class="badge badge-cancelled">Low stock</span><span class="product-status-note">Recipe stock is short</span>
+                    <?php elseif (!$p['is_available']): ?>
+                      <span class="badge badge-cancelled">Paused</span>
+                    <?php else: ?>
+                      <span class="badge badge-ready">Available</span>
+                    <?php endif; ?>
+                  </div>
                 </td>
                 <td><a class="btn btn-ghost btn-sm" href="<?= e(APP_URL) ?>/admin/product-setup.php?id=<?= (int) $p['id'] ?>"><i class="fa-solid fa-pen"></i> Edit setup</a></td>
               </tr>
@@ -1432,21 +1506,6 @@ layoutHeader('Ordering');
     });
   }
 
-  async function handleToggle(input) {
-    const confirmed = await confirmModal('Change product availability?', {
-      title: 'Change availability?',
-      confirmText: 'Change availability',
-      icon: 'fa-toggle-on',
-      iconColor: 'warning'
-    });
-    if (!confirmed) {
-      input.checked = !input.checked;
-      return;
-    }
-    input.disabled = true;
-    input.form.submit();
-  }
-
   async function confirmSizeArchive(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1521,7 +1580,7 @@ layoutHeader('Ordering');
       const stockText = addon.stock_summary || 'No stock item linked';
       const readiness = stockReady ? '' : '<small class="text-muted" style="display:block;margin-top:3px">Needs active stock setup</small>';
       return `<tr data-addon-search="${e(searchText)}" data-addon-status="${active?'active':'inactive'}">
-        <td><strong>${e(addon.name)}</strong></td>
+        <td><strong>${e(addon.name)}</strong>${addon.description?`<small style="display:block;color:var(--text-muted)">${e(addon.description)}</small>`:''}<small style="display:block;color:var(--text-muted)">${Number(addon.default_quantity||1)} ${e(addon.measurement_unit||'serving')}</small></td>
         <td>₱${Number(addon.price).toFixed(2)}</td>
         <td class="addon-stock-summary">${e(stockText)}${readiness}</td>
         <td>${Number(addon.product_count || 0)}</td>

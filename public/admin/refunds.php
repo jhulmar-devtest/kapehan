@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['complete_refund'])) {
       $db->prepare("UPDATE orders SET status = ?, cashier_id = NULL, locked_by = NULL, locked_at = NULL, lock_expire_at = NULL WHERE id = ?")
         ->execute([STATUS_CANCELLED, $row['order_id']]);
       loyaltyReverseOrder($db, (int) $row['order_id'], ROLE_ADMIN, currentUserId());
-      restoreInventoryForCancelledOrder($db, (int) $row['order_id'], ROLE_ADMIN, currentUserId());
+      // A refund is a payment event. It never puts consumed ingredients back into stock.
     }
     $db->prepare(
       "UPDATE order_cancellation_requests

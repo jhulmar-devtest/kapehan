@@ -58,9 +58,9 @@ $products = $db->query(
           COUNT(DISTINCT pr.id) AS rating_count,
           COALESCE(SUM(od.quantity), 0) AS total_sold,
           CASE WHEN EXISTS (
-              SELECT 1 FROM product_addons pa
-              JOIN addons a ON pa.addon_id = a.id
-              WHERE pa.product_id = p.id AND a.status = 'active'
+              SELECT 1 FROM addons a
+              WHERE a.status = 'active' AND a.archived_at IS NULL
+                AND EXISTS (SELECT 1 FROM addon_ingredients ai WHERE ai.addon_id = a.id)
           ) THEN 1 ELSE 0 END AS has_addons
    FROM products p
    JOIN categories c ON p.category_id = c.id
@@ -77,14 +77,59 @@ foreach ($products as &$product) {
 }
 unset($product);
 
-$spotlightProducts = getSpotlightProducts(5);
-$orderableById = [];
-foreach ($products as $product) $orderableById[(int) $product['id']] = $product['is_orderable'];
-$spotlightProducts = array_values(array_filter($spotlightProducts, static fn($product) => array_key_exists((int) $product['id'], $orderableById)));
-foreach ($spotlightProducts as &$spotlightProduct) {
-  $spotlightProduct['is_orderable'] = $orderableById[(int) $spotlightProduct['id']] ?? false;
+// These merchandising sections only use products customers can order now.
+$orderableProducts = array_values(array_filter($products, static fn($product) => !empty($product['is_orderable'])));
+$signatureProducts = array_values(array_filter($orderableProducts, static fn($product) => !empty($product['is_signature'])));
+usort($signatureProducts, static fn($a, $b) => strcasecmp((string) $a['name'], (string) $b['name']));
+$signatureProducts = array_slice($signatureProducts, 0, 10);
+$newArrivalProducts = array_values(array_filter($orderableProducts, static fn($product) => !empty($product['is_new_arrival'])));
+usort($newArrivalProducts, static fn($a, $b) => strcmp((string) $b['created_at'], (string) $a['created_at']) ?: ((int) $b['id'] <=> (int) $a['id']));
+$newArrivalProducts = array_slice($newArrivalProducts, 0, 10);
+
+$bestSellerPeriod = (string) ($_GET['best_sellers_period'] ?? 'month');
+if (!in_array($bestSellerPeriod, ['today', 'week', 'month', 'all'], true)) $bestSellerPeriod = 'month';
+$bestSellerProducts = [];
+$eligibleIds = array_map(static fn($product) => (int) $product['id'], $orderableProducts);
+if ($eligibleIds) {
+  $periodSql = match ($bestSellerPeriod) {
+    'today' => ' AND COALESCE(paid.paid_at, o.created_at) >= CURDATE() AND COALESCE(paid.paid_at, o.created_at) < CURDATE() + INTERVAL 1 DAY',
+    'week' => ' AND COALESCE(paid.paid_at, o.created_at) >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY) AND COALESCE(paid.paid_at, o.created_at) < DATE_ADD(DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY), INTERVAL 7 DAY)',
+    'month' => ' AND COALESCE(paid.paid_at, o.created_at) >= DATE_FORMAT(CURDATE(), \'%Y-%m-01\') AND COALESCE(paid.paid_at, o.created_at) < DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 1 DAY)',
+    default => '',
+  };
+  $eligiblePlaceholders = implode(',', array_fill(0, count($eligibleIds), '?'));
+  $bestStmt = $db->prepare(
+    "SELECT p.*, c.name AS cat_name, c.id AS cat_id,
+            COALESCE(r.avg_rating, 0) AS avg_rating, sales.sold_quantity,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM product_addons pa JOIN addons a ON a.id = pa.addon_id
+               WHERE pa.product_id = p.id AND a.status = 'active' AND a.archived_at IS NULL
+            ) THEN 1 ELSE 0 END AS has_addons
+       FROM (
+         SELECT od.product_id, SUM(od.quantity) AS sold_quantity
+           FROM order_details od
+           JOIN orders o ON o.id = od.order_id
+           JOIN payments paid ON paid.order_id = o.id AND paid.payment_status = 'paid'
+          WHERE o.status = 'claimed' AND od.product_id IN ($eligiblePlaceholders)$periodSql
+          GROUP BY od.product_id
+       ) sales
+       JOIN products p ON p.id = sales.product_id
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN (
+         SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
+           FROM product_ratings GROUP BY product_id
+       ) r ON r.product_id = p.id
+      WHERE p.is_available = 1 AND p.archived_at IS NULL AND c.archived_at IS NULL AND c.name != 'Add-ons'
+      ORDER BY sales.sold_quantity DESC, p.name ASC
+      LIMIT 5"
+  );
+  $bestStmt->execute($eligibleIds);
+  $bestSellerProducts = $bestStmt->fetchAll(PDO::FETCH_ASSOC);
+  foreach ($bestSellerProducts as &$bestProduct) {
+    $bestProduct['is_orderable'] = true;
+  }
+  unset($bestProduct);
 }
-unset($spotlightProduct);
 
 $soldArr = array_column($products, 'total_sold');
 rsort($soldArr);
@@ -745,6 +790,12 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       }
     }
 
+    .best-seller-filter { display:flex; align-items:center; gap:8px; color:var(--text-secondary); font-size:.78rem; white-space:nowrap; }
+    .best-seller-filter select { width:auto; min-width:132px; padding:8px 30px 8px 10px; font-size:.82rem; }
+    .featured-badge { position:absolute; top:10px; right:10px; z-index:2; padding:6px 9px; border-radius:999px; background:rgba(255,255,255,.94); color:var(--primary-color); font-size:.63rem; font-weight:800; letter-spacing:.06em; box-shadow:0 2px 8px rgba(30,20,10,.12); }
+    .featured-description { margin:0 0 10px; min-height:2.5em; color:var(--text-secondary); font-size:.77rem; line-height:1.4; }
+    @media (max-width:640px) { .spotlight-heading { align-items:flex-start; flex-direction:column; } .best-seller-filter { width:100%; justify-content:space-between; } .best-seller-filter select { flex:1; } }
+
     /* ── Main content ── */
     main.container {
       padding-block: 44px 120px;
@@ -1136,6 +1187,22 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       border: 1px solid rgba(224, 219, 212, .9);
       box-shadow: var(--shadow-xl);
     }
+
+    .cm-addon-option { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border-color); }
+    #cmAddAnotherButton[hidden] { display:none !important; }
+    .cm-addon-select { display:flex; align-items:center; gap:10px; flex:1; min-width:0; padding:7px 6px; border:0; border-radius:10px; background:transparent; color:var(--text-color); font:inherit; text-align:left; cursor:pointer; }
+    .cm-addon-select:hover, .cm-addon-select[aria-checked="true"] { background:var(--primary-subtle); }
+    .cm-addon-select:focus-visible { outline:2px solid var(--primary-color); outline-offset:2px; }
+    .cm-addon-check { display:grid; place-items:center; width:22px; height:22px; flex:0 0 22px; border:2px solid var(--border-color); border-radius:6px; color:transparent; font-size:11px; }
+    .cm-addon-select[aria-checked="true"] .cm-addon-check { border-color:var(--primary-color); background:var(--primary-color); color:var(--text-on-primary); }
+    .cm-addon-copy { display:grid; gap:2px; min-width:0; }
+    .cm-addon-description { color:var(--text-muted); font-size:.72rem; line-height:1.35; }
+    .cm-addon-price { color:var(--primary-color); font-size:.74rem; font-weight:700; }
+    .cm-addon-recommended { width:max-content; padding:2px 6px; border-radius:999px; color:var(--primary-color); background:var(--surface-color); font-size:.62rem; font-weight:800; }
+    .cm-addon-qty { display:inline-flex; align-items:center; gap:7px; flex:none; }
+    .cm-addon-qty button { width:30px; height:30px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-color); color:var(--text-color); font-size:16px; cursor:pointer; }
+    .cm-addon-qty button:hover { border-color:var(--primary-color); color:var(--primary-color); }
+    .cm-addon-qty b { min-width:18px; text-align:center; font-variant-numeric:tabular-nums; }
 
     .product-modal-head {
       display: flex;
@@ -1694,46 +1761,50 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       <div class="alert alert-warning" role="status" style="margin:0 0 16px"><i class="fa-solid fa-store"></i><div><strong>Online ordering is paused.</strong> You can browse the menu, but new orders are temporarily unavailable.</div></div>
     <?php endif; ?>
 
-    <?php if (!empty($spotlightProducts)): ?>
-      <div class="spotlight-section">
+    <?php
+      $featuredSections = [
+        ['title' => 'Signature Drinks', 'description' => 'Kapehan specialties, selected by our team.', 'badge' => 'SIGNATURE', 'products' => $signatureProducts],
+        ['title' => 'Best Sellers', 'description' => 'Most purchased from completed, paid orders.', 'badge' => 'BEST SELLER', 'products' => $bestSellerProducts],
+        ['title' => 'New Arrivals', 'description' => 'New drinks and treats to discover.', 'badge' => 'NEW', 'products' => $newArrivalProducts],
+      ];
+      foreach ($featuredSections as $section):
+        if (empty($section['products'])) continue;
+    ?>
+      <section class="spotlight-section" aria-label="<?= e($section['title']) ?>">
         <div class="spotlight-heading">
-          <div>
-            <h2>Today's Picks</h2>
-            <p>Handpicked favorites and popular orders</p>
-          </div>
+          <div><h2><?= e($section['title']) ?></h2><p><?= e($section['description']) ?></p></div>
+          <?php if ($section['title'] === 'Best Sellers'): ?>
+            <label class="best-seller-filter">Sales period
+              <select id="best-seller-period" class="form-control" aria-label="Filter Best Sellers by period">
+                <?php foreach (['today' => 'Today', 'week' => 'This week', 'month' => 'This month', 'all' => 'All time'] as $periodValue => $periodLabel): ?>
+                  <option value="<?= e($periodValue) ?>" <?= $bestSellerPeriod === $periodValue ? 'selected' : '' ?>><?= e($periodLabel) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+          <?php endif; ?>
         </div>
-        <div class="spotlight-scroll" id="spotlightScroll">
-          <?php foreach ($spotlightProducts as $i => $p): ?>
-            <div class="spotlight-card<?= empty($p['is_orderable']) ? ' unavailable' : '' ?>"
-              role="button"
-              tabindex="<?= empty($p['is_orderable']) ? '-1' : '0' ?>"
-              aria-disabled="<?= empty($p['is_orderable']) ? 'true' : 'false' ?>"
-              aria-label="<?= e($p['name']) ?><?= empty($p['is_orderable']) ? ', unavailable' : ', ' . e(peso($p['price'])) ?>"
+        <div class="spotlight-scroll">
+          <?php foreach ($section['products'] as $i => $p): ?>
+            <div class="spotlight-card" role="button" tabindex="0"
+              aria-label="<?= e($p['name']) ?>, <?= e($section['badge']) ?>, <?= e(peso($p['price'])) ?>"
               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"
-              onclick="if(<?= empty($p['is_orderable']) ? 'false' : 'true' ?>) onCardClick(<?= $p['id'] ?>, <?= htmlspecialchars(json_encode($p['name'])) ?>, <?= (float)$p['price'] ?>, <?= htmlspecialchars(json_encode($p['image_path'] ?? '')) ?>, <?= (int)$p['has_sizes'] ?>, <?= (int)$p['has_sugar'] ?>, <?= (int)$p['has_addons'] ?>)">
+              onclick="onCardClick(<?= (int) $p['id'] ?>, <?= htmlspecialchars(json_encode($p['name'])) ?>, <?= (float) $p['price'] ?>, <?= htmlspecialchars(json_encode($p['image_path'] ?? '')) ?>, <?= (int) $p['has_sizes'] ?>, <?= (int) $p['has_sugar'] ?>, <?= (int) $p['has_addons'] ?>)">
               <div class="spotlight-card-img">
-                <span class="spotlight-rank"><?= $i + 1 ?></span>
                 <?php if (!empty($p['image_path']) && file_exists(UPLOAD_DIR . $p['image_path'])): ?>
                   <img src="<?= $imgBase . e($p['image_path']) ?>" alt="<?= e($p['name']) ?>" loading="lazy">
-                <?php else: ?>
-                  <span class="spotlight-card-img-icon"><i class="fa-solid fa-mug-hot"></i></span>
-                <?php endif; ?>
-                <?php if (empty($p['is_orderable'])): ?><span class="unavailable-badge">Unavailable</span><?php endif; ?>
+                <?php else: ?><span class="spotlight-card-img-icon"><i class="fa-solid fa-mug-hot"></i></span><?php endif; ?>
+                <span class="featured-badge"><?= e($section['badge']) ?></span>
               </div>
               <div class="spotlight-card-body">
                 <div class="spotlight-card-name"><?= e($p['name']) ?></div>
-                <div class="spotlight-card-meta">
-                  <div class="spotlight-card-price"><?= peso($p['price']) ?></div>
-                  <?php if ($p['avg_rating'] > 0): ?>
-                    <span class="card-rating-badge"><i class="fa-solid fa-star"></i> <?= $p['avg_rating'] ?></span>
-                  <?php endif; ?>
-                </div>
+                <?php if (trim((string) ($p['description'] ?? '')) !== ''): ?><p class="featured-description"><?= e(mb_strimwidth(trim((string) $p['description']), 0, 90, '…')) ?></p><?php endif; ?>
+                <div class="spotlight-card-meta"><div class="spotlight-card-price"><?= peso($p['price']) ?></div><?php if ((float) ($p['avg_rating'] ?? 0) > 0): ?><span class="card-rating-badge"><i class="fa-solid fa-star"></i> <?= e((string) $p['avg_rating']) ?></span><?php endif; ?></div>
               </div>
             </div>
           <?php endforeach; ?>
         </div>
-      </div>
-    <?php endif; ?>
+      </section>
+    <?php endforeach; ?>
 
     <div id="menuSections">
       <?php foreach ($categories as $cat):
@@ -1970,13 +2041,14 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       </div>
       <div id="cmAddonBlock" hidden>
         <div class="field-label">Add-ons</div>
-        <div style="font-size:11px;color:var(--text-muted);margin:-5px 0 8px">Add-on prices apply to each item. The selected add-on price is multiplied by your quantity.</div>
+        <div style="font-size:11px;color:var(--text-muted);margin:-5px 0 8px">These options apply to every drink in this group. To order a different combination, add another group.</div>
         <div id="cmAddons"></div>
       </div>
 
       <div class="field-label">Note</div>
       <input class="field-input" id="cmNote" placeholder="e.g. no ice, extra hot">
 
+      <div style="font-size:11px;color:var(--text-muted);margin-top:12px">Quantity is the number of drinks with the same options. Add another combination as a separate cart line.</div>
       <div style="display:flex;align-items:center;gap:14px;margin-top:18px">
         <div class="cm-quantity-control" role="group" aria-label="Product quantity">
           <button type="button" class="qty-btn minus" id="cmQtyMinus" aria-label="Decrease quantity" onclick="cmChangeQty(-1)">−</button>
@@ -1985,6 +2057,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         </div>
         <button class="btn btn-primary" id="cmAddButton" style="flex:1" onclick="confirmAddToCart()"><span id="cmSubmitLabel">Add to Cart</span> — <span id="cmTotal"></span></button>
       </div>
+      <button type="button" class="btn btn-ghost" id="cmAddAnotherButton" style="width:100%;margin-top:8px" onclick="confirmAddToCart(true)">Add this group &amp; customize another</button>
     </div>
   </div>
 
@@ -2055,12 +2128,16 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         const sectionMatches = [...section.querySelectorAll('.menu-card')].some(card => card.style.display !== 'none');
         section.style.display = sectionMatches ? '' : 'none';
       });
-      const spotlight = document.querySelector('.spotlight-section');
-      if (spotlight) spotlight.style.display = term ? 'none' : '';
+      document.querySelectorAll('.spotlight-section').forEach(section => { section.style.display = term ? 'none' : ''; });
       document.getElementById('noResults').style.display = anyVisible ? 'none' : 'block';
     }
     document.getElementById('menuSearch').addEventListener('input', filterSearch);
     if (document.getElementById('menuSearch').value.trim()) filterSearch();
+    document.getElementById('best-seller-period')?.addEventListener('change', event => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('best_sellers_period', event.target.value);
+      window.location.assign(url.toString());
+    });
 
     /* ── Cart, checkout, and toast logic now lives in assets/js/cart-drawer.js
        (shared with orders.php / account.php) — loaded at the end of this
@@ -2078,6 +2155,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
 
     /* ── Customize modal ── */
     let _cmStockRequest = 0;
+    let _cmAddonRequest = 0;
     let _cm = {
       id: null,
       name: null,
@@ -2086,6 +2164,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       hasSugar: false,
       hasAddons: false,
       addons: [],
+      addonQuantities: {},
       sizeIdx: 0,
       sugarIdx: 0,
       selectedAddons: [],
@@ -2093,10 +2172,12 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       stockEstimate: null,
       stockLoading: false,
       stockRequest: 0,
+      addonsLoading: false,
       maxToAdd: null
     };
 
     function openCustomModal(id, name, base, imgPath, hasSizes, hasSugar, hasAddons, editLineId = null) {
+      const addonRequestId = ++_cmAddonRequest;
       const existingItem = editLineId ? getCart().find(item => item.lineId === editLineId) : null;
       const selectedSizeIdx = existingItem && hasSizes ? Math.max(0, SIZES.findIndex(size => size.label === existingItem.size)) : 0;
       const selectedSugarIdx = existingItem && hasSugar ? Math.max(0, SUGAR_LEVELS.indexOf(existingItem.sugar)) : 0;
@@ -2112,17 +2193,20 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         sizeIdx: selectedSizeIdx,
         sugarIdx: selectedSugarIdx,
         selectedAddons: existingItem ? (existingItem.addon_ids || []).map(Number) : [],
+        addonQuantities: existingItem ? (existingItem.addon_quantities || {}) : {},
         existingAddonNames,
         editLineId: existingItem ? existingItem.lineId : null,
         qty: existingItem ? Math.max(1, Number(existingItem.qty) || 1) : 1,
         stockEstimate: null,
         stockLoading: true,
         stockRequest: 0,
+        addonsLoading: !!hasAddons,
         maxToAdd: null
       };
       document.getElementById('cmName').textContent = name;
       document.getElementById('cmModalTitle').textContent = _cm.editLineId ? 'Edit your item' : 'Customize your drink';
       document.getElementById('cmSubmitLabel').textContent = _cm.editLineId ? 'Save changes' : 'Add to Cart';
+      document.getElementById('cmAddAnotherButton').hidden = !!_cm.editLineId;
       const imgBox = document.getElementById('cmImg');
       imgBox.innerHTML = imgPath ? `<img src="${APP_URL}/../uploads/products/${imgPath}" style="width:100%;height:100%;object-fit:cover">` : '<i class="fa-solid fa-mug-hot" style="font-size:35px;color:var(--text-placeholder)"></i>';
 
@@ -2141,21 +2225,33 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         ).join('');
       }
       document.getElementById('cmAddonBlock').hidden = !hasAddons;
+      document.getElementById('cmAddons').innerHTML = hasAddons
+        ? '<div class="cm-addon-description" role="status">Loading add-ons…</div>'
+        : '';
       if (hasAddons) {
         fetch(`${APP_URL}/api/get_product_addons.php?product_id=${id}`)
           .then(r => r.json()).then(data => {
-            if (Number(_cm.id) !== Number(id)) return;
+            if (addonRequestId !== _cmAddonRequest || Number(_cm.id) !== Number(id)) return;
             const list = data.addons || [];
             _cm.addons = list;
+            _cm.addonsLoading = false;
             if (!_cm.selectedAddons.length && _cm.existingAddonNames.length) {
               _cm.selectedAddons = list.filter(addon => _cm.existingAddonNames.includes(addon.name)).map(addon => Number(addon.id));
             }
-            document.getElementById('cmAddons').innerHTML = list.map(a => {
-              const safeName = String(a.name).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-              return `<label style="display:flex;align-items:center;gap:8px;padding:6px 0"><input type="checkbox" ${_cm.selectedAddons.includes(Number(a.id)) ? 'checked' : ''} onchange="cmToggleAddon(${Number(a.id)})"> <span>${safeName} <span style="color:var(--text-muted)">(+\u20b1${Number(a.price).toFixed(2)} per item)</span></span></label>`;
-            }).join('');
+            _cm.selectedAddons.forEach(addonId => { if (!_cm.addonQuantities[addonId]) _cm.addonQuantities[addonId] = 1; });
+            cmRenderAddons(data.success !== false);
+            cmUpdateTotal();
             cmUpdateStockEstimate();
+          }).catch(() => {
+            if (addonRequestId !== _cmAddonRequest || Number(_cm.id) !== Number(id)) return;
+            _cm.addons = [];
+            _cm.addonsLoading = false;
+            cmRenderAddons(false);
+            cmUpdateTotal();
           });
+      } else {
+        _cm.addonsLoading = false;
+        document.getElementById('cmAddons').replaceChildren();
       }
       document.getElementById('cmNote').value = existingItem?.note || '';
       document.getElementById('cmQty').value = _cm.qty;
@@ -2165,6 +2261,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     }
 
     function closeCustomModal() {
+      _cmAddonRequest++;
       document.getElementById('customModal').hidden = true;
     }
 
@@ -2184,9 +2281,31 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     }
 
     function cmToggleAddon(id) {
+      id = Number(id);
       const i = _cm.selectedAddons.indexOf(id);
-      if (i === -1) _cm.selectedAddons.push(id);
-      else _cm.selectedAddons.splice(i, 1);
+      if (i === -1) { _cm.selectedAddons.push(id); _cm.addonQuantities[id] = 1; }
+      else { _cm.selectedAddons.splice(i, 1); delete _cm.addonQuantities[id]; }
+      cmRenderAddons();
+      cmUpdateTotal();
+      cmUpdateStockEstimate();
+    }
+
+    function safeNameText(value) { return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])); }
+
+    function cmRenderAddons(loaded = true) {
+      const renderChoice = a => {
+        const safeName = safeNameText(a.name), id = Number(a.id), selected = _cm.selectedAddons.includes(id), count = Number(_cm.addonQuantities[id] || 1);
+        return `<div class="cm-addon-option"><button type="button" class="cm-addon-select" role="checkbox" aria-checked="${selected ? 'true' : 'false'}" aria-label="Select ${safeName}, ₱${Number(a.price).toFixed(2)} each" onclick="cmToggleAddon(${id})"><span class="cm-addon-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span><span class="cm-addon-copy"><strong>${safeName}</strong>${a.description ? `<small class="cm-addon-description">${safeNameText(a.description)}</small>` : ''}<small class="cm-addon-price">+₱${Number(a.price).toFixed(2)} each</small>${a.is_recommended ? '<small class="cm-addon-recommended">Recommended</small>' : ''}</span></button>${selected ? `<span class="cm-addon-qty" role="group" aria-label="Quantity of ${safeName} per drink"><button type="button" aria-label="Remove one ${safeName}" onclick="cmChangeAddonQty(${id},-1)">−</button><b aria-live="polite">${count}</b><button type="button" aria-label="Add one ${safeName}" onclick="cmChangeAddonQty(${id},1)">+</button></span>` : ''}</div>`;
+      };
+      const recommended = _cm.addons.filter(a => a.is_recommended), explore = _cm.addons.filter(a => !a.is_recommended);
+      const list = (recommended.length ? `<strong style="display:block;margin:8px 0">Recommended</strong>${recommended.map(renderChoice).join('')}` : '') + (explore.length ? `<strong style="display:block;margin:14px 0 8px">More add-ons</strong>${explore.map(renderChoice).join('')}` : '');
+      document.getElementById('cmAddons').innerHTML = list || (loaded ? '<div class="cm-addon-description">No add-ons are available for this item right now.</div>' : '<div class="cm-addon-description">Could not load add-ons. Close and reopen this item to try again.</div>');
+    }
+
+    function cmChangeAddonQty(id, delta) {
+      const next = Math.max(1, Math.min(20, Number(_cm.addonQuantities[id] || 1) + delta));
+      _cm.addonQuantities[id] = next;
+      cmRenderAddons();
       cmUpdateTotal();
       cmUpdateStockEstimate();
     }
@@ -2237,7 +2356,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         product_id: _cm.id
       });
       if (_cm.hasSizes) params.set('size_label', SIZES[_cm.sizeIdx].label);
-      _cm.selectedAddons.forEach(id => params.append('addon_ids[]', id));
+      _cm.selectedAddons.forEach(id => { params.append('addon_ids[]', id); params.append(`addon_quantities[${id}]`, _cm.addonQuantities[id] || 1); });
       try {
         const response = await fetch(`${APP_URL}/api/product-stock-estimate.php?${params.toString()}`);
         const result = await response.json();
@@ -2286,7 +2405,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       if (_cm.hasSizes) price += SIZES[_cm.sizeIdx].adj;
       _cm.selectedAddons.forEach(id => {
         const a = _cm.addons.find(x => x.id === id);
-        if (a) price += parseFloat(a.price);
+        if (a) price += parseFloat(a.price) * Number(_cm.addonQuantities[id] || 1);
       });
       return price;
     }
@@ -2299,10 +2418,12 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       document.getElementById('cmQty').max = max === null ? 99 : Math.min(99, max);
       document.getElementById('cmQtyPlus').disabled = _cm.stockLoading || (max !== null && _cm.qty >= max);
       document.getElementById('cmQtyMinus').disabled = _cm.qty <= 1;
-      document.getElementById('cmAddButton').disabled = !validQty || _cm.stockLoading || max === 0 || (max !== null && _cm.qty > max);
+      const cannotAdd = !validQty || _cm.stockLoading || _cm.addonsLoading || max === 0 || (max !== null && _cm.qty > max);
+      document.getElementById('cmAddButton').disabled = cannotAdd;
+      document.getElementById('cmAddAnotherButton').disabled = cannotAdd;
     }
 
-    function confirmAddToCart() {
+    function confirmAddToCart(addAnother = false) {
       if (!Number.isInteger(_cm.qty) || _cm.qty < 1) {
         showToast('warning', 'Enter a quantity of at least 1.');
         return;
@@ -2318,7 +2439,12 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         closeCustomModal();
         return;
       }
-      const addonNames = _cm.selectedAddons.map(id => _cm.addons.find(a => a.id === id)?.name).filter(Boolean);
+      const addonNames = _cm.selectedAddons.map(id => {
+        const addon = _cm.addons.find(a => Number(a.id) === Number(id));
+        if (!addon) return null;
+        const count = Number(_cm.addonQuantities[id] || 1);
+        return count > 1 ? `${addon.name} ×${count}` : addon.name;
+      }).filter(Boolean);
       const updatedItem = {
         lineId: existingItem?.lineId || ('l_' + Date.now() + Math.random().toString(16).slice(2)),
         productId: _cm.id,
@@ -2327,6 +2453,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         sugar: _cm.hasSugar ? SUGAR_LEVELS[_cm.sugarIdx] : null,
         addons: addonNames,
         addon_ids: [..._cm.selectedAddons],
+        addon_quantities: {..._cm.addonQuantities},
         unit_price: cmUnitPrice(),
         qty: _cm.qty,
         stockMax: _cm.stockEstimate?.tracked ? Number(_cm.stockEstimate.max_quantity) : null,
@@ -2335,6 +2462,14 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       if (existingItem) Object.assign(existingItem, updatedItem);
       else cart.push(updatedItem);
       saveCart(cart);
+      if (addAnother && !existingItem) {
+        const card = document.getElementById('card-' + _cm.id);
+        const next = {id: _cm.id, name: _cm.name, base: _cm.base, imgPath: card?.dataset.imagePath || '', hasSizes: _cm.hasSizes, hasSugar: _cm.hasSugar, hasAddons: _cm.hasAddons};
+        closeCustomModal();
+        showToast('success', 'Added. Choose options for the next group.');
+        openCustomModal(next.id, next.name, next.base, next.imgPath, next.hasSizes, next.hasSugar, next.hasAddons);
+        return;
+      }
       closeCustomModal();
       openCart();
     }

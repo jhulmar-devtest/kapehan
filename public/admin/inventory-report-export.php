@@ -15,7 +15,7 @@ $data = [];
 $data[] = [
   ['Kapehan · Inventory Report', 'Title', 9],
 ];
-$filterText = $scope === 'low' ? 'Below reorder level' : 'All active inventory';
+$filterText = $scope === 'low' ? 'Needs attention (low or out of stock)' : 'All active inventory';
 if ($category !== '') $filterText .= ' · Category: ' . $category;
 if ($search !== '') $filterText .= ' · Search: ' . $search;
 $data[] = [['Current stock snapshot · ' . $filterText, 'Subtitle', 9]];
@@ -31,7 +31,7 @@ foreach ($rows as $row) {
     [(string) $row['name'], 'Text', null], [(string) $row['category'], 'Text', null],
     [(float) $row['quantity_on_hand'], 'Quantity', null], [(string) $row['unit'], 'Text', null],
     [(float) $row['reserved_quantity'], 'Quantity', null], [(float) $row['available_quantity'], 'Quantity', null],
-    [(float) $row['reorder_level'], 'Quantity', null], [$row['is_low'] ? 'Reorder' : 'In stock', $row['is_low'] ? 'LowStatus' : 'Status', null],
+    [(float) $row['reorder_level'], 'Quantity', null], [$row['is_out_of_stock'] ? 'Out of stock' : ($row['is_low'] ? 'Low stock' : 'In stock'), $row['is_out_of_stock'] || $row['is_low'] ? 'LowStatus' : 'Status', null],
     [(float) $row['cost_per_unit'], 'Currency', null], [(float) $row['stock_value'], 'Currency', null],
   ];
 }

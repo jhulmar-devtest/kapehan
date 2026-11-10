@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/inventory.php';
+require_once __DIR__ . '/../../includes/order-pricing.php';
 requireRole(ROLE_FACULTY);
 $db = Database::getInstance();
 $asapRemainingDrinks = max(0, asapPreparationWorkloadLimit() - asapPreparationWorkload($db));
@@ -81,23 +82,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['place_order'])) {
   $details = [];
   $ok = true;
   foreach ($items as $item) {
-    $pid  = (int)($item['id'] ?? 0);
-    $stmt = $db->prepare("SELECT p.id,p.name,p.price FROM products p JOIN categories c ON c.id=p.category_id WHERE p.id=? AND p.is_available=1 AND p.archived_at IS NULL AND c.archived_at IS NULL");
-    $stmt->execute([$pid]);
-    $prod = $stmt->fetch();
-    if (!$prod) {
-      flash('global', 'A product in your cart is no longer available.', 'error');
+    try {
+      $line = priceOrderLine($db, is_array($item) ? [
+        'product_id' => $item['id'] ?? 0,
+        'qty' => $item['qty'] ?? 0,
+        'displayed_price' => $item['displayed_price'] ?? $item['price'] ?? null,
+        'size' => $item['size'] ?? '',
+        'sugar' => $item['sugar'] ?? '',
+        'addon_ids' => $item['addon_ids'] ?? [],
+        'addon_quantities' => $item['addon_quantities'] ?? [],
+        'custom_note' => $item['custom_note'] ?? '',
+      ] : []);
+    } catch (RuntimeException $e) {
+      flash('global', $e->getMessage(), 'error');
       $ok = false;
       break;
     }
-    $qty  = (int)$item['qty'];
-    // Use the finalPrice from the cart (includes size/addon adjustments).
-    // Fall back to DB price if not present (safety).
-    $price = isset($item['price']) && $item['price'] > 0 ? round((float)$item['price'], 2) : (float)$prod['price'];
-    $sub   = $price * $qty;
-    $total += $sub;
-    $note  = sanitizeString($item['note'] ?? '', 300);
-    $details[] = ['product_id' => $prod['id'], 'qty' => $qty, 'price' => $price, 'sub' => $sub, 'note' => $note];
+    $total += $line['sub'];
+    $details[] = $line;
   }
 
   if ($ok) {
@@ -117,6 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['place_order'])) {
       $stmt = $db->prepare("INSERT INTO order_details (order_id,product_id,quantity,price_at_time,subtotal,customization_note) VALUES (?,?,?,?,?,?)");
       foreach ($details as $d) {
         $stmt->execute([$orderId, $d['product_id'], $d['qty'], $d['price'], $d['sub'], $d['note']]);
+        saveOrderLineAddonSnapshots($db, (int) $db->lastInsertId(), $d['addons']);
       }
       reserveInventoryForOrder($db, $orderId, ROLE_FACULTY, (int) currentUserId());
       $db->prepare("INSERT INTO payments (order_id,payment_method,amount_paid,payment_status,reference_number,paid_at) VALUES (?,?,?,?,?,NOW())")
@@ -927,8 +930,12 @@ layoutHeader('My Cart', '');
       cartArr.push({
         id,
         qty: item.qty,
-        price: item.price,
-        note: item.note || ''
+        displayed_price: item.price,
+        size: item.size || '',
+        sugar: item.sugar || '',
+        addon_ids: item.addon_ids || [],
+        addon_quantities: item.addon_quantities || {},
+        custom_note: item.customNote || ''
       });
 
       const imgSrc = productImages[id];
@@ -992,8 +999,12 @@ layoutHeader('My Cart', '');
     const cartArr = Object.entries(cart).map(([key, i]) => ({
       id: i.productId,
       qty: i.qty,
-      price: i.price,
-      note: i.note || ''
+      displayed_price: i.price,
+      size: i.size || '',
+      sugar: i.sugar || '',
+      addon_ids: i.addon_ids || [],
+      addon_quantities: i.addon_quantities || {},
+      custom_note: i.customNote || ''
     }));
     document.getElementById('cart-json').value = JSON.stringify(cartArr);
     sessionStorage.removeItem('faculty_cart'); // clear immediately before page unloads

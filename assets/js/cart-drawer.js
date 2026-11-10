@@ -722,6 +722,7 @@ function reorder(orderId) {
           sugar: item.sugar || null,
           addons: item.addons || [],
           addon_ids: item.addon_ids || [],
+          addon_quantities: item.addon_quantities || {},
           unit_price: parseFloat(item.unit_price),
           qty: parseInt(item.quantity) || 1,
           note: item.custom_note || "",

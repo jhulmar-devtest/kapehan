@@ -2,6 +2,14 @@
 
 /** Inventory recipes, availability checks, reservations, and deductions. */
 
+/** Format stock quantities consistently, omitting trailing zero decimals. */
+function inventoryQuantityDisplay(float|int|string $value): string
+{
+  $quantity = round((float) $value, 3);
+  if ($quantity == 0.0) $quantity = 0.0;
+  return rtrim(rtrim(number_format($quantity, 3, '.', ','), '0'), '.');
+}
+
 function inventoryCategories(PDO $db): array
 {
   return $db->query('SELECT id, name, sort_order FROM inventory_categories WHERE archived_at IS NULL ORDER BY sort_order, name')->fetchAll(PDO::FETCH_ASSOC);
@@ -12,6 +20,50 @@ function inventoryCategoryExists(PDO $db, string $category): bool
   $stmt = $db->prepare('SELECT 1 FROM inventory_categories WHERE name=? AND archived_at IS NULL LIMIT 1');
   $stmt->execute([$category]);
   return (bool)$stmt->fetchColumn();
+}
+
+/** Convert a recipe or purchase quantity into the inventory item's stock unit. */
+function inventoryQuantityInStockUnit(PDO $db, int $itemId, float $quantity, string $fromUnit): float
+{
+  $stmt = $db->prepare('SELECT unit, purchase_unit, purchase_to_stock_factor FROM inventory_items WHERE id = ?');
+  $stmt->execute([$itemId]);
+  $item = $stmt->fetch(PDO::FETCH_ASSOC);
+  if (!$item) throw new RuntimeException('Inventory item no longer exists.');
+  $toUnit = trim((string) $item['unit']);
+  $fromUnit = trim($fromUnit);
+  if ($fromUnit === '' || strcasecmp($fromUnit, $toUnit) === 0) return round($quantity, 3);
+  if (strcasecmp($fromUnit, (string) ($item['purchase_unit'] ?? '')) === 0) {
+    $factor = (float) $item['purchase_to_stock_factor'];
+    if ($factor <= 0) throw new RuntimeException('This inventory item has an invalid purchase conversion factor.');
+    return round($quantity * $factor, 3);
+  }
+  $unitMap = [
+    'g' => ['mass', 1.0], 'gram' => ['mass', 1.0], 'grams' => ['mass', 1.0],
+    'kg' => ['mass', 1000.0], 'kilogram' => ['mass', 1000.0], 'kilograms' => ['mass', 1000.0],
+    'ml' => ['volume', 1.0], 'milliliter' => ['volume', 1.0], 'milliliters' => ['volume', 1.0],
+    'l' => ['volume', 1000.0], 'liter' => ['volume', 1000.0], 'liters' => ['volume', 1000.0],
+    'litre' => ['volume', 1000.0], 'litres' => ['volume', 1000.0],
+    'pc' => ['count', 1.0], 'pcs' => ['count', 1.0], 'piece' => ['count', 1.0], 'pieces' => ['count', 1.0],
+  ];
+  $fromKey = strtolower($fromUnit);
+  $toKey = strtolower($toUnit);
+  if (!isset($unitMap[$fromKey], $unitMap[$toKey]) || $unitMap[$fromKey][0] !== $unitMap[$toKey][0]) {
+    throw new RuntimeException("Cannot convert {$fromUnit} to {$toUnit} for this inventory item. Configure its purchase unit and factor, or use a compatible recipe unit.");
+  }
+  return round($quantity * $unitMap[$fromKey][1] / $unitMap[$toKey][1], 3);
+}
+
+function inventoryCompatibleRecipeUnits(array $item): array
+{
+  $stock = trim((string) ($item['unit'] ?? ''));
+  $purchase = trim((string) ($item['purchase_unit'] ?? ''));
+  $units = [$stock];
+  $normalized = strtolower($stock);
+  if (in_array($normalized, ['g', 'gram', 'grams', 'kg', 'kilogram', 'kilograms'], true)) $units = array_merge($units, ['g', 'kg']);
+  if (in_array($normalized, ['ml', 'milliliter', 'milliliters', 'l', 'liter', 'liters', 'litre', 'litres'], true)) $units = array_merge($units, ['ml', 'L']);
+  if (in_array($normalized, ['pc', 'pcs', 'piece', 'pieces'], true)) $units = array_merge($units, ['pcs']);
+  if ($purchase !== '') $units[] = $purchase;
+  return array_values(array_unique($units));
 }
 
 /** Archive a stock item without removing recipes, reservations, or audit history. */
@@ -57,6 +109,157 @@ function inventoryReservationSchemaAvailable(PDO $db): bool
   return $available;
 }
 
+function inventoryBatchSchemaAvailable(PDO $db): bool
+{
+  static $available = null;
+  if ($available === null) {
+    try { $available = (bool) $db->query("SHOW TABLES LIKE 'inventory_batches'")->fetchColumn(); }
+    catch (Throwable $e) { $available = false; }
+  }
+  return $available;
+}
+
+/** Create a receipt or opening batch inside the caller's transaction. */
+function inventoryCreateBatch(PDO $db, int $itemId, float $quantity, ?float $unitCost, ?string $expiresAt, string $actorRole, ?int $actorId, ?string $batchCode = null): int
+{
+  if (!$db->inTransaction()) throw new LogicException('Inventory batches must be created inside a transaction.');
+  if (!inventoryBatchSchemaAvailable($db)) throw new RuntimeException('Inventory batch tracking is not installed. Apply the inventory batch migration.');
+  if ($quantity <= 0) throw new InvalidArgumentException('Batch quantity must be positive.');
+  if ($batchCode === null || $batchCode === '') {
+    // Serialize numbering per item so concurrent receipts cannot receive the same label.
+    $itemLock = $db->prepare('SELECT id FROM inventory_items WHERE id = ? FOR UPDATE');
+    $itemLock->execute([$itemId]);
+    if (!$itemLock->fetchColumn()) throw new RuntimeException('Inventory item not found for this batch.');
+    $count = $db->prepare('SELECT COUNT(*) FROM inventory_batches WHERE inventory_item_id = ?');
+    $count->execute([$itemId]);
+    $batchCode = 'Batch ' . ((int) $count->fetchColumn() + 1);
+  }
+  $batchStatus = $expiresAt && $expiresAt <= date('Y-m-d') ? 'expired' : 'active';
+  $stmt = $db->prepare("INSERT INTO inventory_batches (inventory_item_id, batch_code, received_quantity, remaining_quantity, purchase_cost_per_stock_unit, expires_at, status, created_by_role, created_by_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  $stmt->execute([$itemId, $batchCode, round($quantity, 3), round($quantity, 3), $unitCost, $expiresAt ?: null, $batchStatus, $actorRole, $actorId]);
+  return (int) $db->lastInsertId();
+}
+
+/** Consume usable batches in FEFO order and write one movement per batch. */
+function inventoryConsumeBatches(PDO $db, int $itemId, float $quantity, string $reason, string $actorRole, ?int $actorId, ?int $orderId = null, ?float $currentOnHand = null, ?int $wasteId = null, bool $includeExpired = false, ?int $specificBatchId = null): float
+{
+  if (!$db->inTransaction()) throw new LogicException('Inventory batch consumption must run inside a transaction.');
+  $quantity = round($quantity, 3);
+  if ($quantity <= 0) return (float) $currentOnHand;
+  $batchSql = "SELECT id, remaining_quantity, purchase_cost_per_stock_unit, expires_at FROM inventory_batches WHERE inventory_item_id = ? AND status IN ('active','expired') AND remaining_quantity > 0";
+  $params = [$itemId];
+  if ($specificBatchId !== null) { $batchSql .= ' AND id = ?'; $params[] = $specificBatchId; }
+  elseif (!$includeExpired) $batchSql .= ' AND (expires_at IS NULL OR expires_at > CURDATE())';
+  $batchSql .= $includeExpired ? ' ORDER BY expires_at IS NULL ASC, expires_at ASC, id ASC FOR UPDATE' : ' ORDER BY expires_at IS NULL ASC, expires_at ASC, id ASC FOR UPDATE';
+  $stmt = $db->prepare($batchSql);
+  $stmt->execute($params);
+  $batches = $stmt->fetchAll(PDO::FETCH_ASSOC);
+  $total = array_sum(array_map(static fn($b) => (float) $b['remaining_quantity'], $batches));
+  if ($total + 0.000001 < $quantity) throw new RuntimeException('There is not enough unexpired batch stock for inventory item #' . $itemId . '. Review expired stock or receive a new batch.');
+  if ($currentOnHand === null) {
+    $balance = $db->prepare('SELECT quantity_on_hand FROM inventory_items WHERE id = ? FOR UPDATE');
+    $balance->execute([$itemId]);
+    $currentOnHand = (float) $balance->fetchColumn();
+  }
+  $remaining = $quantity;
+  $batchUpdate = $db->prepare("UPDATE inventory_batches SET remaining_quantity = ?, status = CASE WHEN ? <= 0 THEN 'depleted' WHEN expires_at IS NOT NULL AND expires_at <= CURDATE() THEN 'expired' ELSE 'active' END WHERE id = ?");
+  $stockUpdate = $db->prepare('UPDATE inventory_items SET quantity_on_hand = quantity_on_hand - ? WHERE id = ? AND quantity_on_hand + 0.000001 >= ?');
+  $log = $db->prepare('INSERT INTO inventory_log (inventory_item_id, change_amount, unit_cost_snapshot, reason, order_id, actor_role, actor_id, previous_stock, new_stock, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  $deduction = $orderId === null ? null : $db->prepare('INSERT INTO inventory_order_batch_deductions (order_id, inventory_item_id, batch_id, quantity) VALUES (?, ?, ?, ?)');
+  $wasteAllocation = $wasteId === null ? null : $db->prepare('INSERT INTO inventory_waste_batch_allocations (waste_id, batch_id, quantity) VALUES (?, ?, ?)');
+  foreach ($batches as $batch) {
+    if ($remaining <= 0.000001) break;
+    $take = min($remaining, (float) $batch['remaining_quantity']);
+    $nextBatch = round((float) $batch['remaining_quantity'] - $take, 3);
+    $batchUpdate->execute([$nextBatch, $nextBatch, (int) $batch['id']]);
+    $stockUpdate->execute([$take, $itemId, $take]);
+    if ($stockUpdate->rowCount() !== 1) throw new RuntimeException('Inventory changed while recording a batch deduction. Please retry.');
+    $before = (float) $currentOnHand;
+    $currentOnHand = round($before - $take, 3);
+    $log->execute([$itemId, -$take, $batch['purchase_cost_per_stock_unit'], $reason, $orderId, $actorRole, $actorId, $before, $currentOnHand, (int) $batch['id']]);
+    if ($deduction) $deduction->execute([$orderId, $itemId, (int) $batch['id'], $take]);
+    if ($wasteAllocation) $wasteAllocation->execute([$wasteId, (int) $batch['id'], $take]);
+    $remaining = round($remaining - $take, 3);
+  }
+  return (float) $currentOnHand;
+}
+
+/** Automatically record and deduct all expired stock batches, once per batch. */
+function inventoryProcessExpiredBatches(PDO $db, int $limit = 200): int
+{
+  if ($db->inTransaction()) return 0;
+  if (!inventoryBatchSchemaAvailable($db)) return 0;
+
+  foreach (['inventory_waste_records', 'inventory_waste_batch_allocations'] as $table) {
+    // MySQL/MariaDB do not accept native prepared placeholders in SHOW TABLES.
+    // These names are fixed constants, so querying them directly is safe.
+    if (!$db->query("SHOW TABLES LIKE '{$table}'")->fetchColumn()) {
+      throw new RuntimeException('Automatic expiration disposal requires the inventory waste tracking migration.');
+    }
+  }
+
+  $limit = max(1, min(1000, $limit));
+  $candidates = $db->query(
+    "SELECT b.id, b.inventory_item_id
+       FROM inventory_batches b
+       JOIN inventory_items i ON i.id = b.inventory_item_id
+      WHERE b.remaining_quantity > 0
+        AND b.expires_at IS NOT NULL AND b.expires_at <= CURDATE()
+        AND b.status IN ('active','expired') AND i.archived_at IS NULL
+      ORDER BY b.inventory_item_id, b.id
+      LIMIT {$limit}"
+  )->fetchAll(PDO::FETCH_ASSOC);
+
+  $processed = 0;
+  $failures = 0;
+  foreach ($candidates as $candidate) {
+    $itemId = (int) $candidate['inventory_item_id'];
+    $batchId = (int) $candidate['id'];
+    try {
+      $db->beginTransaction();
+      $itemStmt = $db->prepare('SELECT id, unit, quantity_on_hand, cost_per_unit FROM inventory_items WHERE id = ? AND archived_at IS NULL FOR UPDATE');
+      $itemStmt->execute([$itemId]);
+      $item = $itemStmt->fetch(PDO::FETCH_ASSOC);
+      $batchStmt = $db->prepare("SELECT id, batch_code, remaining_quantity, purchase_cost_per_stock_unit, expires_at FROM inventory_batches WHERE id = ? AND inventory_item_id = ? AND remaining_quantity > 0 AND expires_at IS NOT NULL AND expires_at <= CURDATE() AND status IN ('active','expired') FOR UPDATE");
+      $batchStmt->execute([$batchId, $itemId]);
+      $batch = $batchStmt->fetch(PDO::FETCH_ASSOC);
+      if (!$item || !$batch) {
+        $db->commit();
+        continue;
+      }
+
+      $quantity = round((float) $batch['remaining_quantity'], 3);
+      if ($quantity <= 0) {
+        $db->commit();
+        continue;
+      }
+      if ((float) $item['quantity_on_hand'] + 0.000001 < $quantity) {
+        throw new RuntimeException('Batch stock exceeds the item on-hand balance for inventory item #' . $itemId . '.');
+      }
+      $unitCost = (float) ($batch['purchase_cost_per_stock_unit'] ?? $item['cost_per_unit']);
+      $bytes = random_bytes(16);
+      $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+      $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+      $hex = bin2hex($bytes);
+      $requestKey = substr($hex, 0, 8) . '-' . substr($hex, 8, 4) . '-' . substr($hex, 12, 4) . '-' . substr($hex, 16, 4) . '-' . substr($hex, 20, 12);
+      $description = 'Expired automatically on ' . $batch['expires_at'] . '.';
+      $db->prepare(
+        "INSERT INTO inventory_waste_records (request_key, inventory_item_id, selected_batch_id, quantity, unit_snapshot, waste_reason, description, unit_cost_snapshot, estimated_loss, recorded_by_role, recorded_by_id) VALUES (?, ?, ?, ?, ?, 'expired', ?, ?, ?, 'system', NULL)"
+      )->execute([$requestKey, $itemId, $batchId, $quantity, $item['unit'], $description, $unitCost, round($quantity * $unitCost, 2)]);
+      $wasteId = (int) $db->lastInsertId();
+      inventoryConsumeBatches($db, $itemId, $quantity, 'waste', 'system', null, null, (float) $item['quantity_on_hand'], $wasteId, true, $batchId);
+      $db->commit();
+      $processed++;
+    } catch (Throwable $e) {
+      if ($db->inTransaction()) $db->rollBack();
+      $failures++;
+      error_log('Automatic expired inventory disposal failed for batch #' . $batchId . ': ' . $e->getMessage());
+    }
+  }
+  if ($failures > 0) throw new RuntimeException($failures . ' expired inventory batch(es) could not be disposed. Check the PHP error log.');
+  return $processed;
+}
+
 function inventoryAddonSchemaAvailable(PDO $db): bool
 {
   static $available = null;
@@ -90,8 +293,9 @@ function inventoryAddonAvailabilityMap(PDO $db, array $addonIds): array
   $addonIds = array_values(array_unique(array_filter(array_map('intval', $addonIds))));
   if (!$addonIds || !inventoryAddonSchemaAvailable($db)) return array_fill_keys($addonIds, true);
   $stmt = $db->prepare(
-    'SELECT addon_id, inventory_item_id, qty_per_unit FROM addon_ingredients
-      WHERE addon_id IN (' . implode(',', array_fill(0, count($addonIds), '?')) . ')'
+    'SELECT ai.addon_id, ai.inventory_item_id, ai.qty_per_unit, ai.recipe_unit, i.unit
+       FROM addon_ingredients ai JOIN inventory_items i ON i.id = ai.inventory_item_id
+      WHERE ai.addon_id IN (' . implode(',', array_fill(0, count($addonIds), '?')) . ')'
   );
   $stmt->execute($addonIds);
   $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -105,7 +309,8 @@ function inventoryAddonAvailabilityMap(PDO $db, array $addonIds): array
     if (!isset($availability[$addonId])) continue;
     if (!isset($hasRecipe[$addonId])) $availability[$addonId] = true;
     $hasRecipe[$addonId] = true;
-    if (!isset($stock[$itemId]) || $stock[$itemId]['available'] + 0.000001 < (float) $row['qty_per_unit']) {
+    $required = inventoryQuantityInStockUnit($db, $itemId, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
+    if (!isset($stock[$itemId]) || $stock[$itemId]['available'] + 0.000001 < $required) {
       $availability[$addonId] = false;
     }
   }
@@ -116,21 +321,22 @@ function inventoryAddonAvailabilityMap(PDO $db, array $addonIds): array
 function inventoryRecipeForProduct(PDO $db, int $productId, string $sizeLabel = ''): array
 {
   $stmt = $db->prepare(
-    "SELECT inventory_item_id, qty_per_unit, size_label
-       FROM product_ingredients
+    "SELECT pi.inventory_item_id, pi.qty_per_unit, pi.size_label, pi.recipe_unit, i.unit
+       FROM product_ingredients pi JOIN inventory_items i ON i.id = pi.inventory_item_id
       WHERE product_id = ? AND (size_label = ? OR size_label = '')
       ORDER BY CASE WHEN size_label = '' THEN 0 ELSE 1 END"
   );
   $stmt->execute([$productId, $sizeLabel]);
   $recipe = [];
   foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-    $recipe[(int) $row['inventory_item_id']] = (float) $row['qty_per_unit'];
+    $id = (int) $row['inventory_item_id'];
+    $recipe[$id] = inventoryQuantityInStockUnit($db, $id, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
   }
   return array_filter($recipe, static fn($amount) => (float) $amount > 0);
 }
 
 /** Estimate how many units of a selected product configuration remain makeable. */
-function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabel = '', array $addonIds = []): array
+function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabel = '', array $addonIds = [], array $addonQuantities = []): array
 {
   $productStmt = $db->prepare('SELECT p.has_sizes FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ? AND p.is_available = 1 AND p.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1');
   $productStmt->execute([$productId]);
@@ -157,21 +363,27 @@ function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabe
       throw new RuntimeException('Add-on inventory tracking is not set up yet.');
     }
     $allowedStmt = $db->prepare(
-      "SELECT a.id FROM addons a JOIN product_addons pa ON pa.addon_id = a.id
-        WHERE pa.product_id = ? AND a.status = 'active' AND a.archived_at IS NULL
+      "SELECT a.id, a.default_quantity
+         FROM addons a
+        WHERE a.status = 'active' AND a.archived_at IS NULL
           AND a.id IN (" . implode(',', array_fill(0, count($addonIds), '?')) . ')'
     );
-    $allowedStmt->execute(array_merge([$productId], $addonIds));
-    $allowed = array_map('intval', $allowedStmt->fetchAll(PDO::FETCH_COLUMN));
+    $allowedStmt->execute($addonIds);
+    $allowedRows = $allowedStmt->fetchAll(PDO::FETCH_ASSOC);
+    $allowed = [];
+    foreach ($allowedRows as $allowedRow) $allowed[(int) $allowedRow['id']] = (float) $allowedRow['default_quantity'];
     if (count($allowed) !== count($addonIds)) throw new RuntimeException('An add-on is no longer available for this product.');
     foreach ($addonIds as $addonId) {
-      $addonRecipe = $db->prepare('SELECT inventory_item_id, qty_per_unit FROM addon_ingredients WHERE addon_id = ?');
+      $selectedQty = $addonQuantities[(string) $addonId] ?? $addonQuantities[$addonId] ?? 1;
+      if (!is_numeric($selectedQty) || (int) $selectedQty < 1 || (int) $selectedQty > 20) throw new RuntimeException('Invalid add-on quantity.');
+      $addonRecipe = $db->prepare('SELECT ai.inventory_item_id, ai.qty_per_unit, ai.recipe_unit, i.unit FROM addon_ingredients ai JOIN inventory_items i ON i.id = ai.inventory_item_id WHERE ai.addon_id = ?');
       $addonRecipe->execute([$addonId]);
       $rows = $addonRecipe->fetchAll(PDO::FETCH_ASSOC);
       if (!$rows) throw new RuntimeException('Inventory use has not been configured for a selected add-on.');
       foreach ($rows as $row) {
         $itemId = (int) $row['inventory_item_id'];
-        $usage[$itemId] = ($usage[$itemId] ?? 0.0) + (float) $row['qty_per_unit'];
+        $perAddon = inventoryQuantityInStockUnit($db, $itemId, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
+        $usage[$itemId] = ($usage[$itemId] ?? 0.0) + ($perAddon * (float) $allowed[$addonId] * (int) $selectedQty);
       }
       $tracked = true;
     }
@@ -237,9 +449,10 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     $detailId = (int) ($detail['id'] ?? 0);
     if ($detailId > 0 && inventoryOrderAddonSnapshotSchemaAvailable($db)) {
       $snapshotStmt = $db->prepare(
-        'SELECT i.inventory_item_id, i.qty_per_addon, a.quantity_per_product
+          'SELECT i.inventory_item_id, i.qty_per_addon, i.recipe_unit, inv.unit, a.quantity_per_product
            FROM order_detail_addons a
            JOIN order_detail_addon_ingredients i ON i.order_detail_addon_id = a.id
+           JOIN inventory_items inv ON inv.id = i.inventory_item_id
           WHERE a.order_detail_id = ?'
       );
       $snapshotStmt->execute([$detailId]);
@@ -248,8 +461,8 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
         $hasAddonSnapshot = true;
         foreach ($snapshots as $snapshot) {
           $itemId = (int) $snapshot['inventory_item_id'];
-          $usage[$itemId] = ($usage[$itemId] ?? 0.0)
-            + ((float) $snapshot['qty_per_addon'] * (float) $snapshot['quantity_per_product'] * $quantity);
+          $perAddon = inventoryQuantityInStockUnit($db, $itemId, (float) $snapshot['qty_per_addon'], (string) ($snapshot['recipe_unit'] ?: $snapshot['unit']));
+          $usage[$itemId] = ($usage[$itemId] ?? 0.0) + ($perAddon * (float) $snapshot['quantity_per_product'] * $quantity);
         }
       }
     }
@@ -283,7 +496,7 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
           if ($addonName === '' || !isset($addonCache[$productId][$addonName])) continue;
           $addonId = $addonCache[$productId][$addonName];
           if (!array_key_exists($addonId, $addonRecipeCache)) {
-            $addonStmt = $db->prepare('SELECT inventory_item_id, qty_per_unit FROM addon_ingredients WHERE addon_id = ?');
+            $addonStmt = $db->prepare('SELECT ai.inventory_item_id, ai.qty_per_unit, ai.recipe_unit, i.unit FROM addon_ingredients ai JOIN inventory_items i ON i.id = ai.inventory_item_id WHERE ai.addon_id = ?');
             $addonStmt->execute([$addonId]);
             $addonRecipeCache[$addonId] = $addonStmt->fetchAll(PDO::FETCH_ASSOC);
             if (!$addonRecipeCache[$addonId]) {
@@ -292,7 +505,8 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
           }
           foreach ($addonRecipeCache[$addonId] as $addonIngredient) {
             $itemId = (int) $addonIngredient['inventory_item_id'];
-            $usage[$itemId] = ($usage[$itemId] ?? 0.0) + ((float) $addonIngredient['qty_per_unit'] * $quantity);
+            $perAddon = inventoryQuantityInStockUnit($db, $itemId, (float) $addonIngredient['qty_per_unit'], (string) ($addonIngredient['recipe_unit'] ?: $addonIngredient['unit']));
+            $usage[$itemId] = ($usage[$itemId] ?? 0.0) + ($perAddon * $quantity);
           }
         }
       }
@@ -305,6 +519,10 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
 /** Stock available for new orders is on hand minus active pre-order holds. */
 function inventoryStockSnapshot(PDO $db, ?array $itemIds = null, bool $forUpdate = false): array
 {
+  if (!$db->inTransaction()) {
+    try { inventoryProcessExpiredBatches($db); }
+    catch (Throwable $e) { error_log('Could not process expired inventory before stock snapshot: ' . $e->getMessage()); }
+  }
   $params = [];
   $where = '';
   if ($itemIds !== null) {
@@ -328,7 +546,26 @@ function inventoryStockSnapshot(PDO $db, ?array $itemIds = null, bool $forUpdate
       'reserved' => 0.0,
       'reorder_level' => (float) $row['reorder_level'],
       'cost_per_unit' => (float) $row['cost_per_unit'],
+      'usable' => (float) $row['quantity_on_hand'],
     ];
+  }
+  if ($items && inventoryBatchSchemaAvailable($db)) {
+    $ids = array_keys($items);
+    $batchStmt = $db->prepare(
+      "SELECT inventory_item_id, COALESCE(SUM(remaining_quantity), 0) AS usable_quantity
+         FROM inventory_batches
+        WHERE inventory_item_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")
+          AND status = 'active' AND remaining_quantity > 0
+          AND (expires_at IS NULL OR expires_at > CURDATE())
+        GROUP BY inventory_item_id"
+    );
+    $batchStmt->execute($ids);
+    $batchUsable = [];
+    foreach ($batchStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+      $id = (int) $row['inventory_item_id'];
+      $batchUsable[$id] = (float) $row['usable_quantity'];
+    }
+    foreach ($items as $id => $item) $items[$id]['usable'] = $batchUsable[$id] ?? 0.0;
   }
   if ($items && inventoryReservationSchemaAvailable($db)) {
     $ids = array_keys($items);
@@ -346,7 +583,7 @@ function inventoryStockSnapshot(PDO $db, ?array $itemIds = null, bool $forUpdate
       if (isset($items[$id])) $items[$id]['reserved'] += (float) $row['reserved_quantity'];
     }
   }
-  foreach ($items as &$item) $item['available'] = $item['on_hand'] - $item['reserved'];
+  foreach ($items as &$item) $item['available'] = $item['usable'] - $item['reserved'];
   unset($item);
   return $items;
 }
@@ -357,8 +594,9 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
   $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
   if (!$productIds) return [];
   $stmt = $db->prepare(
-    'SELECT product_id, inventory_item_id, qty_per_unit, size_label FROM product_ingredients
-      WHERE product_id IN (' . implode(',', array_fill(0, count($productIds), '?')) . ')'
+    'SELECT pi.product_id, pi.inventory_item_id, pi.qty_per_unit, pi.size_label, pi.recipe_unit, i.unit
+       FROM product_ingredients pi JOIN inventory_items i ON i.id = pi.inventory_item_id
+      WHERE pi.product_id IN (' . implode(',', array_fill(0, count($productIds), '?')) . ')'
   );
   $stmt->execute($productIds);
   $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -379,7 +617,8 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
   foreach ($rows as $row) {
     $pid = (int) $row['product_id'];
     $size = (string) $row['size_label'];
-    $byProduct[$pid][$size][(int) $row['inventory_item_id']] = (float) $row['qty_per_unit'];
+    $itemId = (int) $row['inventory_item_id'];
+    $byProduct[$pid][$size][$itemId] = inventoryQuantityInStockUnit($db, $itemId, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
   }
   $activeSizes = inventorySizeLabels($db);
   foreach ($productIds as $pid) {
@@ -432,7 +671,9 @@ function reserveInventoryForOrder(PDO $db, int $orderId, string $actorRole, ?int
   $stock = inventoryStockSnapshot($db, array_keys($usage), true);
   foreach ($usage as $itemId => $required) {
     if (!isset($stock[$itemId])) throw new RuntimeException('A recipe ingredient no longer exists. Please contact the cashier.');
-    $available = $stock[$itemId]['on_hand'] - $stock[$itemId]['reserved'];
+    // Reserve only stock that is actually usable: active, unexpired batch stock
+    // less reservations already held by other pending orders.
+    $available = $stock[$itemId]['available'];
     if ($available + 0.000001 < $required) {
       if (!$includeAvailabilityDetails) {
         throw new RuntimeException('One or more items are no longer available in the requested quantity. Please reduce the quantity or choose another item.');
@@ -472,7 +713,7 @@ function deductInventoryForOrder(PDO $db, int $orderId, string $actorRole, ?int 
   $stock = inventoryStockSnapshot($db, array_keys($usage), true);
   foreach ($usage as $itemId => $required) {
     if (!isset($stock[$itemId])) throw new RuntimeException('An inventory item in this product recipe no longer exists.');
-    $available = $stock[$itemId]['on_hand'] - $stock[$itemId]['reserved'];
+    $available = $stock[$itemId]['available'];
     if ($reservedForOrder) {
       $thisOrderReserved = $reservedForOrder[$itemId] ?? 0.0;
       if ($thisOrderReserved + $available + 0.000001 < $required) {
@@ -489,20 +730,11 @@ function deductInventoryForOrder(PDO $db, int $orderId, string $actorRole, ?int 
       ));
     }
   }
-
-  $updateStock = $db->prepare(
-    'UPDATE inventory_items SET quantity_on_hand = quantity_on_hand - ? WHERE id = ? AND quantity_on_hand + 0.000001 >= ?'
-  );
-  $insertLog = $db->prepare(
-    "INSERT INTO inventory_log (inventory_item_id, change_amount, unit_cost_snapshot, reason, order_id, actor_role, actor_id)
-     VALUES (?, ?, ?, 'sale', ?, ?, ?)"
-  );
+  if ($usage && !inventoryBatchSchemaAvailable($db)) throw new RuntimeException('Inventory batches are not installed. Apply the inventory batch migration before processing tracked orders.');
   foreach ($usage as $itemId => $amount) {
     $amount = round($amount, 3);
     if ($amount <= 0) continue;
-    $updateStock->execute([$amount, $itemId, $amount]);
-    if ($updateStock->rowCount() !== 1) throw new RuntimeException('Inventory changed while processing this order. Please retry.');
-    $insertLog->execute([$itemId, -$amount, $stock[$itemId]['cost_per_unit'], $orderId, $actorRole, $actorId]);
+    inventoryConsumeBatches($db, (int) $itemId, $amount, 'order_deduction', $actorRole, $actorId, $orderId, $stock[$itemId]['on_hand']);
   }
   $db->prepare('INSERT INTO inventory_order_deductions (order_id, actor_role, actor_id) VALUES (?, ?, ?)')
     ->execute([$orderId, $actorRole, $actorId]);
@@ -512,7 +744,7 @@ function deductInventoryForOrder(PDO $db, int $orderId, string $actorRole, ?int 
 }
 
 /** Release a pending stock hold or restore deducted stock on cancellation. */
-function restoreInventoryForCancelledOrder(PDO $db, int $orderId, string $actorRole, ?int $actorId): void
+function restoreInventoryForCancelledOrder(PDO $db, int $orderId, string $actorRole, ?int $actorId, bool $reverseDeduction = false): void
 {
   if (!$db->inTransaction()) throw new LogicException('Inventory restoration must run inside the order transaction.');
   $db->prepare('SELECT id FROM orders WHERE id = ? FOR UPDATE')->execute([$orderId]);
@@ -520,21 +752,59 @@ function restoreInventoryForCancelledOrder(PDO $db, int $orderId, string $actorR
 
   $deduction = $db->prepare('SELECT 1 FROM inventory_order_deductions WHERE order_id = ?');
   $deduction->execute([$orderId]);
-  if ($deduction->fetchColumn()) {
+  if ($deduction->fetchColumn() && $reverseDeduction) {
     $restored = $db->prepare('SELECT 1 FROM inventory_order_restorations WHERE order_id = ?');
     $restored->execute([$orderId]);
     if (!$restored->fetchColumn()) {
-      $saleLog = $db->prepare("SELECT inventory_item_id, SUM(change_amount) AS change_amount, MAX(unit_cost_snapshot) AS unit_cost_snapshot FROM inventory_log WHERE order_id = ? AND reason = 'sale' GROUP BY inventory_item_id");
-      $saleLog->execute([$orderId]);
-      $changes = $saleLog->fetchAll(PDO::FETCH_ASSOC);
-      if ($changes) inventoryStockSnapshot($db, array_column($changes, 'inventory_item_id'), true);
-      $update = $db->prepare('UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + ? WHERE id = ?');
-      $log = $db->prepare("INSERT INTO inventory_log (inventory_item_id, change_amount, unit_cost_snapshot, reason, order_id, actor_role, actor_id) VALUES (?, ?, ?, 'restock', ?, ?, ?)");
-      foreach ($changes as $row) {
-        $amount = round(abs((float) $row['change_amount']), 3);
-        if ($amount <= 0) continue;
-        $update->execute([$amount, (int) $row['inventory_item_id']]);
-        $log->execute([(int) $row['inventory_item_id'], $amount, $row['unit_cost_snapshot'], $orderId, $actorRole, $actorId]);
+      $batchDeductions = $db->prepare('SELECT d.inventory_item_id, d.batch_id, d.quantity, b.purchase_cost_per_stock_unit FROM inventory_order_batch_deductions d JOIN inventory_batches b ON b.id = d.batch_id WHERE d.order_id = ? ORDER BY d.inventory_item_id, b.expires_at IS NULL, b.expires_at, b.id FOR UPDATE');
+      $batchDeductions->execute([$orderId]);
+      $batchRows = $batchDeductions->fetchAll(PDO::FETCH_ASSOC);
+      if ($batchRows) {
+        $batchRestore = $db->prepare("UPDATE inventory_batches SET remaining_quantity = remaining_quantity + ?, status = CASE WHEN expires_at IS NOT NULL AND expires_at <= CURDATE() THEN 'expired' ELSE 'active' END WHERE id = ?");
+        $itemRestore = $db->prepare('UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + ? WHERE id = ?');
+        $log = $db->prepare("INSERT INTO inventory_log (inventory_item_id, change_amount, unit_cost_snapshot, reason, order_id, actor_role, actor_id, previous_stock, new_stock, batch_id) VALUES (?, ?, ?, 'order_reversal', ?, ?, ?, ?, ?, ?)");
+        $balances = [];
+        foreach ($batchRows as $row) {
+          $itemId = (int) $row['inventory_item_id'];
+          $batchId = (int) $row['batch_id'];
+          $amount = round((float) $row['quantity'], 3);
+          if (!isset($balances[$itemId])) {
+            $balanceStmt = $db->prepare('SELECT quantity_on_hand FROM inventory_items WHERE id = ? FOR UPDATE');
+            $balanceStmt->execute([$itemId]);
+            $balances[$itemId] = (float) $balanceStmt->fetchColumn();
+          }
+          $before = $balances[$itemId];
+          $after = round($before + $amount, 3);
+          $batchRestore->execute([$amount, $batchId]);
+          $itemRestore->execute([$amount, $itemId]);
+          $log->execute([$itemId, $amount, $row['purchase_cost_per_stock_unit'], $orderId, $actorRole, $actorId, $before, $after, $batchId]);
+          $balances[$itemId] = $after;
+        }
+      } else {
+        // Historical deductions predate batch attribution; restore them to the
+        // seeded legacy batch while preserving the original movement record.
+        $saleLog = $db->prepare("SELECT inventory_item_id, SUM(change_amount) AS change_amount, MAX(unit_cost_snapshot) AS unit_cost_snapshot FROM inventory_log WHERE order_id = ? AND reason IN ('sale', 'order_deduction') GROUP BY inventory_item_id");
+        $saleLog->execute([$orderId]);
+        $changes = $saleLog->fetchAll(PDO::FETCH_ASSOC);
+        $batchFind = $db->prepare("SELECT id FROM inventory_batches WHERE inventory_item_id = ? AND batch_code = CONCAT('LEGACY-', ?) FOR UPDATE");
+        $batchRestore = $db->prepare("UPDATE inventory_batches SET remaining_quantity = remaining_quantity + ?, status = 'active' WHERE id = ?");
+        $itemRestore = $db->prepare('UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + ? WHERE id = ?');
+        $log = $db->prepare("INSERT INTO inventory_log (inventory_item_id, change_amount, unit_cost_snapshot, reason, order_id, actor_role, actor_id, previous_stock, new_stock, batch_id) VALUES (?, ?, ?, 'order_reversal', ?, ?, ?, ?, ?, ?)");
+        foreach ($changes as $row) {
+          $itemId = (int) $row['inventory_item_id'];
+          $amount = round(abs((float) $row['change_amount']), 3);
+          if ($amount <= 0) continue;
+          $batchFind->execute([$itemId, $itemId]);
+          $batchId = (int) $batchFind->fetchColumn();
+          if (!$batchId) throw new RuntimeException('Legacy inventory batch is missing; cannot reverse this historical order safely.');
+          $balanceStmt = $db->prepare('SELECT quantity_on_hand FROM inventory_items WHERE id = ? FOR UPDATE');
+          $balanceStmt->execute([$itemId]);
+          $before = (float) $balanceStmt->fetchColumn();
+          $after = round($before + $amount, 3);
+          $batchRestore->execute([$amount, $batchId]);
+          $itemRestore->execute([$amount, $itemId]);
+          $log->execute([$itemId, $amount, $row['unit_cost_snapshot'], $orderId, $actorRole, $actorId, $before, $after, $batchId]);
+        }
       }
       $db->prepare('INSERT INTO inventory_order_restorations (order_id, actor_role, actor_id) VALUES (?, ?, ?)')
         ->execute([$orderId, $actorRole, $actorId]);

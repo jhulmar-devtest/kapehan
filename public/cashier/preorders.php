@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/inventory.php';
 require_once __DIR__ . '/../../includes/loyalty.php';
 require_once __DIR__ . '/../../includes/paymongo.php';
+require_once __DIR__ . '/../../includes/order-pricing.php';
 requireRole(ROLE_CASHIER);
 $db = Database::getInstance();
 $currentUser = currentUserId();
@@ -20,6 +21,36 @@ $db->query(
    SET locked_by = NULL, locked_at = NULL, lock_expire_at = NULL
    WHERE lock_expire_at IS NOT NULL AND lock_expire_at < NOW() AND status NOT IN ('preparing', 'ready')"
 );
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept_order'])) {
+  verifyCsrf();
+  $oid = (int) ($_POST['order_id'] ?? 0);
+  try {
+    $db->beginTransaction();
+    $stmt = $db->prepare("SELECT id, status, locked_by, lock_expire_at FROM orders WHERE id = ? AND order_type = 'pre-order' FOR UPDATE");
+    $stmt->execute([$oid]);
+    $order = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$order || $order['status'] !== STATUS_PENDING) throw new RuntimeException('Only pending pre-orders can be accepted.');
+    if ($order['locked_by'] && (int) $order['locked_by'] !== (int) $currentUser && (!$order['lock_expire_at'] || strtotime($order['lock_expire_at']) >= time())) {
+      throw new RuntimeException('Another cashier is handling this order. Refresh the queue and try again.');
+    }
+    $payment = $db->prepare('SELECT payment_status FROM payments WHERE order_id = ? FOR UPDATE');
+    $payment->execute([$oid]);
+    if ($payment->fetchColumn() !== PAY_STATUS_PAID) throw new RuntimeException('Verify or receive payment before accepting this order.');
+    $cancel = $db->prepare("SELECT status FROM order_cancellation_requests WHERE order_id = ? FOR UPDATE");
+    $cancel->execute([$oid]);
+    if (in_array($cancel->fetchColumn(), ['pending', 'refund_required'], true)) throw new RuntimeException('Resolve the cancellation request before accepting this order.');
+    deductInventoryForOrder($db, $oid, ROLE_CASHIER, $currentUser);
+    $db->prepare('UPDATE orders SET cashier_id = ? WHERE id = ?')->execute([$currentUser, $oid]);
+    $db->commit();
+    auditLog(ROLE_CASHIER, $currentUser, 'accept_order_inventory_deducted', 'orders', $oid);
+    flash('global', 'Order accepted and inventory deducted. Start preparation when ready.', 'success');
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    flash('global', $e instanceof RuntimeException ? $e->getMessage() : 'Could not accept this order. Please try again.', 'error');
+  }
+  redirect(APP_URL . '/cashier/preorders.php');
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_POST['new_status'])) {
   verifyCsrf();
@@ -83,7 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
       $allowedFrom = [
         STATUS_PREPARING => [STATUS_PENDING],
         STATUS_READY     => [STATUS_PREPARING],
-        STATUS_CANCELLED => [STATUS_PENDING, STATUS_READY],
+        STATUS_CANCELLED => [STATUS_PENDING, STATUS_PREPARING, STATUS_READY],
       ];
       if ($currentStatus === $status) {
         throw new RuntimeException("This order is already {$status}.");
@@ -103,6 +134,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
         throw new RuntimeException('Resolve the customer cancellation request before preparing this order.');
       }
 
+      if ($status === STATUS_PREPARING) {
+        $deducted = $db->prepare('SELECT 1 FROM inventory_order_deductions WHERE order_id = ?');
+        $deducted->execute([$oid]);
+        if (!$deducted->fetchColumn()) throw new RuntimeException('Accept this order first so inventory is deducted before preparation starts.');
+      }
+
       // Online (PayMongo) orders must be paid before they can move forward.
       if ($status !== STATUS_CANCELLED) {
         if ($paymentRow && $paymentRow['payment_status'] !== PAY_STATUS_PAID) {
@@ -117,10 +154,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
       } else {
         $db->prepare("UPDATE orders SET status=?,cashier_id=?,locked_by=NULL,locked_at=NULL,lock_expire_at=NULL WHERE id=?")
           ->execute([$status, $currentUser, $oid]);
-      }
-
-      if ($status === STATUS_PREPARING) {
-        deductInventoryForOrder($db, $oid, ROLE_CASHIER, $currentUser);
       }
 
       if ($status === STATUS_CANCELLED) {
@@ -141,7 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
             ->execute([$currentUser, $cancelRequest['id']]);
         }
         loyaltyReverseOrder($db, $oid, ROLE_CASHIER, $currentUser);
-        restoreInventoryForCancelledOrder($db, $oid, ROLE_CASHIER, $currentUser);
+        restoreInventoryForCancelledOrder($db, $oid, ROLE_CASHIER, $currentUser, $currentStatus === STATUS_PENDING);
       }
 
       $db->commit();
@@ -247,7 +280,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resolve_cancellation'
       $db->prepare("UPDATE order_cancellation_requests SET status = 'cancelled_unpaid', handled_by_cashier_id = ?, handled_at = NOW() WHERE id = ?")
         ->execute([$currentUser, $requestRow['id']]);
       loyaltyReverseOrder($db, $oid, ROLE_CASHIER, $currentUser);
-      restoreInventoryForCancelledOrder($db, $oid, ROLE_CASHIER, $currentUser);
+      restoreInventoryForCancelledOrder($db, $oid, ROLE_CASHIER, $currentUser, true);
       $db->commit();
       auditLog(ROLE_CASHIER, $currentUser, 'cancel_unpaid_order', 'orders', $oid);
       flash('global', 'Order cancelled after confirming no payment was received. Reserved stock and pickup capacity were released.', 'success');
@@ -285,25 +318,17 @@ $orders = $db->query(
           COALESCE(s.student_id_no, f.faculty_id_no) AS customer_id,
           p.payment_method, p.reference_number, p.recipient_name, p.recipient_number,
           p.gateway, p.payment_status AS pay_status, p.amount_paid,
+          EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_accepted,
           cr.status AS cancellation_request_status, cr.reason AS cancellation_reason,
-          c.full_name AS locked_by_name,
-          GROUP_CONCAT(CONCAT(od.quantity,'× ',pr.name,
-            IF(od.customization_note IS NOT NULL AND od.customization_note != '',
-               CONCAT(' (',od.customization_note,')'), ''))
-            ORDER BY pr.name SEPARATOR '\n') AS items
+          c.full_name AS locked_by_name
    FROM orders o
    LEFT JOIN students s ON o.student_id = s.id
    LEFT JOIN faculty f ON o.faculty_id = f.id
-   JOIN order_details od ON o.id = od.order_id
-   JOIN products pr ON od.product_id = pr.id
    LEFT JOIN payments p ON o.id = p.order_id
    LEFT JOIN order_cancellation_requests cr ON cr.order_id = o.id
    LEFT JOIN cashiers c ON o.locked_by = c.id
    WHERE o.order_type = 'pre-order'
      AND o.status IN ('pending','preparing','ready')
-   GROUP BY o.id, o.order_number, o.status, o.total_amount, o.created_at, o.notes, o.delivery_location,
-            o.locked_by, o.locked_at, o.lock_expire_at,
-            customer_name, customer_id, p.payment_method, p.reference_number, p.recipient_name, p.recipient_number, p.gateway, p.payment_status, p.amount_paid, cr.status, cr.reason, c.full_name
    ORDER BY
      CASE
        WHEN o.pickup_time = 'ASAP' THEN 0
@@ -314,6 +339,41 @@ $orders = $db->query(
      FIELD(o.status,'ready','preparing','pending'),
      o.created_at ASC"
 )->fetchAll();
+
+$orderIds = array_values(array_unique(array_map(static fn($order) => (int) $order['id'], $orders)));
+$itemLinesByOrder = array_fill_keys($orderIds, []);
+if ($orderIds) {
+  $itemsStmt = $db->prepare(
+    'SELECT od.id AS detail_id, od.order_id, od.quantity, od.customization_note, pr.name
+       FROM order_details od
+       JOIN products pr ON pr.id = od.product_id
+      WHERE od.order_id IN (' . implode(',', array_fill(0, count($orderIds), '?')) . ')
+      ORDER BY od.order_id, od.id'
+  );
+  $itemsStmt->execute($orderIds);
+  $itemDetails = attachOrderLineAddonSnapshots($db, $itemsStmt->fetchAll(PDO::FETCH_ASSOC));
+  foreach ($itemDetails as $item) {
+    $addons = array_map(static fn($addon) => [
+      'name' => (string) $addon['addon_name_snapshot'],
+      'unit' => (string) $addon['measurement_unit_snapshot'],
+      'measurement_amount' => (float) $addon['measurement_amount_snapshot'],
+      'quantity_per_product' => (int) $addon['quantity_per_product'],
+    ], $item['addons'] ?? []);
+    $customization = trim((string) ($item['customization_note'] ?? ''));
+    if ($addons) {
+      $parts = array_filter(array_map('trim', explode(' · ', $customization)), static fn($part) => $part !== '' && !str_starts_with($part, '+'));
+      $customization = implode(' · ', $parts);
+    }
+    $itemLinesByOrder[(int) $item['order_id']][] = [
+      'name' => (string) $item['name'],
+      'quantity' => (int) $item['quantity'],
+      'customization' => $customization,
+      'addons' => $addons,
+    ];
+  }
+}
+foreach ($orders as &$order) $order['item_lines'] = $itemLinesByOrder[(int) $order['id']] ?? [];
+unset($order);
 
 
 $counts = ['pending' => 0, 'preparing' => 0, 'ready' => 0];
@@ -476,6 +536,12 @@ layoutHeader('Pre-orders', '');
     color: var(--text-secondary);
     line-height: 1.6;
   }
+
+  .order-item-line + .order-item-line { margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color); }
+  .order-item-name { color:var(--text-color); font-weight:800; line-height:1.4; }
+  .order-item-options { margin-left:14px; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
+  .order-item-addons { display:grid; gap:2px; margin:3px 0 0 14px; }
+  .order-item-addon { color:var(--primary-color); font-size:.72rem; font-weight:700; line-height:1.4; }
 
   /* Payment verification box — the KEY section */
   .payment-verify {
@@ -1078,9 +1144,26 @@ layoutHeader('Pre-orders', '');
 
           <!-- Items -->
           <div class="items-box">
-            <?php foreach (explode("\n", $o['items']) as $line): ?>
-              <div><?= e($line) ?></div>
+            <?php foreach (($o['item_lines'] ?? []) as $itemLine): ?>
+              <div class="order-item-line">
+                <div class="order-item-name"><?= (int) $itemLine['quantity'] ?>× <?= e($itemLine['name']) ?></div>
+                <?php if (!empty($itemLine['customization'])): ?>
+                  <div class="order-item-options"><?= e($itemLine['customization']) ?></div>
+                <?php endif; ?>
+                <?php if (!empty($itemLine['addons'])): ?>
+                  <div class="order-item-addons">
+                    <?php foreach ($itemLine['addons'] as $addon):
+                      $perDrink = (float) $addon['measurement_amount'] * (int) $addon['quantity_per_product'];
+                      $lineAmount = $perDrink * (int) $itemLine['quantity'];
+                      $formatMeasure = static fn(float $amount): string => rtrim(rtrim(number_format($amount, 3, '.', ''), '0'), '.');
+                    ?>
+                      <div class="order-item-addon">+ <?= e($addon['name']) ?> · <?= e($formatMeasure($perDrink)) ?> <?= e($addon['unit']) ?> per drink<?php if ((int) $itemLine['quantity'] > 1): ?> (<?= e($formatMeasure($lineAmount)) ?> <?= e($addon['unit']) ?> total)<?php endif; ?></div>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+              </div>
             <?php endforeach; ?>
+            <?php if (empty($o['item_lines'])): ?><div>Items unavailable</div><?php endif; ?>
           </div>
 
           <!-- ★ Payment Verification Block ★ -->
@@ -1195,8 +1278,12 @@ layoutHeader('Pre-orders', '');
                 <button type="button" class="btn btn-primary btn-sm flex-1" onclick="handleVerifyPayment(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>')">
                   <i class="fa-solid fa-shield-check"></i> Verify Payment
                 </button>
+              <?php elseif (empty($o['inventory_accepted'])): ?>
+                <button type="button" class="btn btn-primary btn-sm flex-1" onclick="handleAcceptOrder(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>', '<?= e($pay['label']) ?>', <?= ($o['pay_status'] ?? '') === PAY_STATUS_PAID ? 'true' : 'false' ?>)">
+                  <i class="fa-solid fa-circle-check"></i> Accept & Deduct Stock
+                </button>
               <?php else: ?>
-                <button type="button" class="btn btn-primary btn-sm flex-1" onclick="handleStartPreparing(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>', '<?= e($pay['label']) ?>', <?= ($o['pay_status'] ?? '') === PAY_STATUS_PAID ? 'true' : 'false' ?>)">
+                <button type="button" class="btn btn-accent btn-sm flex-1" onclick="handleStartPreparing(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>', '<?= e($pay['label']) ?>', true)">
                   <i class="fa-solid fa-fire"></i> Start Preparing
                 </button>
               <?php endif; ?>
@@ -1214,7 +1301,7 @@ layoutHeader('Pre-orders', '');
             <?php endif; ?>
 
 
-            <?php if ($o['status'] === STATUS_PENDING && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required'], true)): ?>
+            <?php if (in_array($o['status'], [STATUS_PENDING, STATUS_PREPARING, STATUS_READY], true) && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required'], true)): ?>
               <button type="button" class="btn btn-danger btn-sm" onclick="handleCancelOrder(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>', <?= ($o['pay_status'] ?? '') === PAY_STATUS_PAID ? 'true' : 'false' ?>)" title="Cancel order">
                 <i class="fa-solid fa-xmark"></i>
               </button>
@@ -1321,6 +1408,27 @@ layoutHeader('Pre-orders', '');
       document.querySelector(`#order-form-${orderId}`).submit();
     } else {
       // Unlock the order if cancelled
+      unlockOrder(orderId);
+    }
+  }
+
+  async function handleAcceptOrder(orderId, orderNumber, paymentMethod, autoPaid = false) {
+    const lockRes = await lockOrder(orderId);
+    if (!lockRes.success) {
+      if (lockRes.error === 'order_locked') showLockedOrderModal({ locked_by_name: lockRes.locked_by_name, order_number: orderNumber });
+      else alertModal(lockRes.message || 'Could not lock order', { title: 'Error', icon: 'fa-circle-xmark', iconColor: 'danger' });
+      return;
+    }
+    const confirmed = autoPaid ? true : await confirmModal(
+      `Confirm that you verified the <strong>${paymentMethod}</strong> payment for order <strong>${orderNumber}</strong>. Stock will be deducted when you accept it.`,
+      { title: 'Accept Order', icon: 'fa-circle-check', iconColor: 'warning', confirmText: 'Accept & Deduct Stock' }
+    );
+    if (confirmed) {
+      const form = document.querySelector(`#order-form-${orderId}`);
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = 'accept_order'; input.value = '1'; form.appendChild(input);
+      isSubmitting = true; form.submit();
+    } else {
       unlockOrder(orderId);
     }
   }

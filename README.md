@@ -46,10 +46,9 @@ its own view into the same data:
 - **QR pickup claims.** Each paid pre-order gets a signed (HMAC) QR code;
   scanning it at pickup is what the cashier uses to mark it claimed — no
   unsigned/guessable codes.
-- **Smart homepage Spotlight.** A "Today's Picks" section that's part
-  admin-curated (pin a product, optionally with an auto-expiry) and part
-  automatic (ranks recent best-sellers weighted by rating, rotating daily
-  so it's not always the same 1–2 items).
+- **Menu merchandising.** Admins can feature Signature Drinks and New
+  Arrivals; Best Sellers are ranked from paid, claimed orders by units sold,
+  with today, this week, this month, and all-time filters.
 - **Inventory with recipes.** Products are linked to the ingredients they
   consume (`product_ingredients`), with a full restock history (date,
   supplier, quantity) per item — not just a single stock number.

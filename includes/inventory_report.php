@@ -23,9 +23,11 @@ function inventoryReportData(PDO $db, string $scope = 'all', string $category = 
     $item['available_quantity'] = (float) $snapshot['available'];
     $item['category'] = $item['category'] ?: 'Other';
     $item['stock_value'] = (float) $item['quantity_on_hand'] * (float) $item['cost_per_unit'];
-    $item['is_low'] = $item['available_quantity'] <= (float) $item['reorder_level'];
+    $item['is_out_of_stock'] = $item['available_quantity'] <= 0;
+    $item['is_low'] = !$item['is_out_of_stock'] && $item['available_quantity'] <= (float) $item['reorder_level'];
+    $item['needs_reorder'] = $item['is_out_of_stock'] || $item['is_low'];
 
-    if ($scope === 'low' && !$item['is_low']) continue;
+    if ($scope === 'low' && !$item['needs_reorder']) continue;
     if ($category !== '' && $item['category'] !== $category) continue;
     if ($search !== '' && !str_contains(mb_strtolower($item['name'] . ' ' . $item['category'] . ' ' . $item['unit']), $search)) continue;
     $rows[] = $item;
