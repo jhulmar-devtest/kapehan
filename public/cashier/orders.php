@@ -668,7 +668,10 @@ layoutHeader('Order History');
     line-height: 1.45;
   }
 
-  .orders-cancel-confirm input { margin-top: 3px; flex: 0 0 auto; }
+  .orders-cancel-confirm input {
+    margin-top: 3px;
+    flex: 0 0 auto;
+  }
 
   .receipt-modal-head {
     padding: var(--space-4) var(--space-5);
@@ -1011,7 +1014,7 @@ layoutHeader('Order History');
     overlay.hidden = true;
   }
 
-  document.getElementById('walkin-cancel-form').addEventListener('submit', function (event) {
+  document.getElementById('walkin-cancel-form').addEventListener('submit', function(event) {
     if (!window.confirm('Confirm the customer has received the refund and the order ingredients are unused? This will cancel the order and return its stock.')) {
       event.preventDefault();
       return;
