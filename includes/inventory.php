@@ -317,8 +317,128 @@ function inventoryAddonAvailabilityMap(PDO $db, array $addonIds): array
   return $availability;
 }
 
-/** Return the default recipe with size-specific ingredients overriding it. */
-function inventoryRecipeForProduct(PDO $db, int $productId, string $sizeLabel = ''): array
+/** Sweetness options are intentionally fixed to familiar percentages while
+ * their labels, availability, ingredients, and quantities are product data. */
+function inventorySweetnessDefinitions(): array
+{
+  return [
+    0 => ['label' => 'No Sugar', 'sort_order' => 1],
+    25 => ['label' => '25% Sweet', 'sort_order' => 2],
+    50 => ['label' => '50% Sweet', 'sort_order' => 3],
+    75 => ['label' => 'Less Sweet', 'sort_order' => 4],
+    100 => ['label' => 'Regular', 'sort_order' => 5],
+    120 => ['label' => 'Extra Sweet', 'sort_order' => 6],
+  ];
+}
+
+function inventorySweetnessPercentFromSelection(mixed $selection): ?int
+{
+  if (is_numeric($selection) && (string) (int) $selection === (string) $selection) {
+    $percent = (int) $selection;
+    return array_key_exists($percent, inventorySweetnessDefinitions()) ? $percent : null;
+  }
+  $legacy = [
+    'No Sugar' => 0,
+    '50% Sugar' => 50,
+    'Less Sugar' => 75,
+    'Full Sugar' => 100,
+  ];
+  return $legacy[(string) $selection] ?? null;
+}
+
+/** Resolve size-specific sweetness settings, falling back to the default. */
+function inventorySweetnessConfig(PDO $db, int $productId, string $sizeLabel, ?int $percent = null): array
+{
+  $sizeLabel = trim($sizeLabel);
+  $sizeStmt = $db->prepare('SELECT COUNT(*) FROM product_sweetness_levels WHERE product_id = ? AND size_label = ?');
+  $sizeStmt->execute([$productId, $sizeLabel]);
+  $effectiveSize = $sizeLabel !== '' && (int) $sizeStmt->fetchColumn() > 0 ? $sizeLabel : '';
+  $where = 'product_id = ? AND size_label = ?';
+  $params = [$productId, $effectiveSize];
+  if ($percent !== null) { $where .= ' AND sweetness_percent = ?'; $params[] = $percent; }
+  $stmt = $db->prepare("SELECT id, product_id, size_label, sweetness_percent, label, is_enabled FROM product_sweetness_levels WHERE {$where} ORDER BY sort_order, sweetness_percent");
+  $stmt->execute($params);
+  $levels = $stmt->fetchAll(PDO::FETCH_ASSOC);
+  if (!$levels) return ['size_label' => $effectiveSize, 'levels' => [], 'selected' => null, 'ingredients' => [], 'ingredient_ids' => []];
+
+  $selected = $percent === null ? null : null;
+  foreach ($levels as $level) if ($percent !== null && (int) $level['sweetness_percent'] === $percent) $selected = $level;
+  $levelIds = array_map(static fn($level) => (int) $level['id'], $levels);
+  $marks = implode(',', array_fill(0, count($levelIds), '?'));
+  $ingredientStmt = $db->prepare(
+    "SELECT DISTINCT r.inventory_item_id FROM product_sweetness_recipes r WHERE r.sweetness_level_id IN ({$marks})"
+  );
+  $ingredientStmt->execute($levelIds);
+  $ingredientIds = array_map('intval', $ingredientStmt->fetchAll(PDO::FETCH_COLUMN));
+  $ingredients = [];
+  if ($selected) {
+    $recipeStmt = $db->prepare(
+      'SELECT r.inventory_item_id, r.recipe_unit, r.quantity_per_drink, r.dispense_label, r.quantity_per_dispense, i.name AS item_name, i.unit AS stock_unit
+         FROM product_sweetness_recipes r JOIN inventory_items i ON i.id = r.inventory_item_id
+        WHERE r.sweetness_level_id = ? ORDER BY i.name'
+    );
+    $recipeStmt->execute([(int) $selected['id']]);
+    foreach ($recipeStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+      $itemId = (int) $row['inventory_item_id'];
+      $unit = (string) ($row['recipe_unit'] ?: $row['stock_unit']);
+      $ingredients[] = [
+        'inventory_item_id' => $itemId,
+        'inventory_item_name' => (string) $row['item_name'],
+        'quantity_per_drink' => (float) $row['quantity_per_drink'],
+        'recipe_unit' => $unit,
+        'dispense_label' => trim((string) ($row['dispense_label'] ?? '')),
+        'quantity_per_dispense' => $row['quantity_per_dispense'] === null ? null : (float) $row['quantity_per_dispense'],
+        'stock_unit' => (string) $row['stock_unit'],
+        'quantity_stock_unit' => inventoryQuantityInStockUnit($db, $itemId, (float) $row['quantity_per_drink'], $unit),
+      ];
+    }
+  }
+  return ['size_label' => $effectiveSize, 'levels' => $levels, 'selected' => $selected, 'ingredients' => $ingredients, 'ingredient_ids' => $ingredientIds];
+}
+
+function inventorySweetnessOptions(PDO $db, int $productId, string $sizeLabel = ''): array
+{
+  $config = inventorySweetnessConfig($db, $productId, $sizeLabel);
+  $recipeStmt = $db->prepare(
+    'SELECT l.sweetness_percent, r.quantity_per_drink, r.recipe_unit, r.dispense_label, r.quantity_per_dispense, i.name AS item_name, i.unit AS stock_unit
+       FROM product_sweetness_levels l
+       JOIN product_sweetness_recipes r ON r.sweetness_level_id = l.id
+       JOIN inventory_items i ON i.id = r.inventory_item_id
+      WHERE l.product_id = ? AND l.size_label = ?
+      ORDER BY l.sort_order, l.sweetness_percent, i.name'
+  );
+  $recipeStmt->execute([$productId, $config['size_label']]);
+  $detailsByPercent = [];
+  foreach ($recipeStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $quantity = (float) $row['quantity_per_drink'];
+    if ($quantity <= 0) continue;
+    $measure = trim((string) ($row['dispense_label'] ?? ''));
+    $perMeasure = $row['quantity_per_dispense'] === null ? null : (float) $row['quantity_per_dispense'];
+    if ($measure !== '' && $perMeasure !== null && $perMeasure > 0) {
+      $amount = round($quantity / $perMeasure, 3);
+      $amountText = rtrim(rtrim(number_format($amount, 3, '.', ''), '0'), '.');
+      $plural = abs($amount - 1.0) < 0.0005 ? '' : (preg_match('/s\z/i', $measure) ? '' : 's');
+      $detailsByPercent[(int) $row['sweetness_percent']][] = $amountText . ' ' . $measure . $plural . ' ' . $row['item_name'];
+    } else {
+      $amountText = rtrim(rtrim(number_format($quantity, 3, '.', ''), '0'), '.');
+      $unit = trim((string) ($row['recipe_unit'] ?: $row['stock_unit']));
+      $detailsByPercent[(int) $row['sweetness_percent']][] = trim($amountText . ' ' . $unit . ' ' . $row['item_name']);
+    }
+  }
+  $options = [];
+  foreach (array_filter($config['levels'], static fn($level) => (bool) $level['is_enabled']) as $level) {
+    $percent = (int) $level['sweetness_percent'];
+    $options[] = [
+      'percent' => $percent,
+      'label' => (string) $level['label'],
+      'details' => $detailsByPercent[$percent] ?? [],
+    ];
+  }
+  return $options;
+}
+
+/** Return the default recipe with size-specific and sweetness-specific amounts overriding it. */
+function inventoryRecipeForProduct(PDO $db, int $productId, string $sizeLabel = '', int|string|null $sugarLevel = null): array
 {
   $stmt = $db->prepare(
     "SELECT pi.inventory_item_id, pi.qty_per_unit, pi.size_label, pi.recipe_unit, i.unit
@@ -332,13 +452,26 @@ function inventoryRecipeForProduct(PDO $db, int $productId, string $sizeLabel = 
     $id = (int) $row['inventory_item_id'];
     $recipe[$id] = inventoryQuantityInStockUnit($db, $id, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
   }
+  if ($sugarLevel !== null) {
+    $percent = inventorySweetnessPercentFromSelection($sugarLevel);
+    if ($percent !== null) {
+      $sweetness = inventorySweetnessConfig($db, $productId, $sizeLabel, $percent);
+      if ($sweetness['selected'] && !(bool) $sweetness['selected']['is_enabled']) throw new RuntimeException('That sweetness option is not available for this product.');
+      foreach ($sweetness['ingredient_ids'] as $sweetenerId) unset($recipe[$sweetenerId]);
+      foreach ($sweetness['ingredients'] as $ingredient) {
+        $itemId = (int) $ingredient['inventory_item_id'];
+        $quantity = (float) $ingredient['quantity_stock_unit'];
+        if ($quantity > 0) $recipe[$itemId] = ($recipe[$itemId] ?? 0.0) + $quantity;
+      }
+    }
+  }
   return array_filter($recipe, static fn($amount) => (float) $amount > 0);
 }
 
 /** Estimate how many units of a selected product configuration remain makeable. */
-function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabel = '', array $addonIds = [], array $addonQuantities = []): array
+function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabel = '', array $addonIds = [], array $addonQuantities = [], ?string $sugarLevel = null): array
 {
-  $productStmt = $db->prepare('SELECT p.has_sizes FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ? AND p.is_available = 1 AND p.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1');
+  $productStmt = $db->prepare('SELECT p.has_sizes, p.has_sugar FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ? AND p.is_available = 1 AND p.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1');
   $productStmt->execute([$productId]);
   $product = $productStmt->fetch(PDO::FETCH_ASSOC);
   if (!$product) throw new RuntimeException('This product is no longer available.');
@@ -349,9 +482,23 @@ function inventoryProductStockEstimate(PDO $db, int $productId, string $sizeLabe
     throw new RuntimeException('The selected size is no longer available.');
   }
 
-  $usage = inventoryRecipeForProduct($db, $productId, $sizeLabel);
-  $trackedStmt = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? LIMIT 1');
-  $trackedStmt->execute([$productId]);
+  if ((bool) $product['has_sugar']) {
+    $options = inventorySweetnessOptions($db, $productId, $sizeLabel);
+    if ($options) {
+      $availablePercents = array_column($options, 'percent');
+      $requestedPercent = $sugarLevel === null || $sugarLevel === '' ? (in_array(100, $availablePercents, true) ? 100 : (int) $availablePercents[0]) : inventorySweetnessPercentFromSelection($sugarLevel);
+      if ($requestedPercent === null || !in_array($requestedPercent, $availablePercents, true)) throw new RuntimeException('Choose an enabled sweetness option for this product.');
+      $sugarLevel = (string) $requestedPercent;
+    } elseif ($sugarLevel !== null && $sugarLevel !== '') {
+      throw new RuntimeException('Sweetness choices are not configured for this product.');
+    } else $sugarLevel = null;
+  } else {
+    $sugarLevel = null;
+  }
+
+  $usage = inventoryRecipeForProduct($db, $productId, $sizeLabel, $sugarLevel);
+  $trackedStmt = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? UNION SELECT 1 FROM product_sugar_recipes WHERE product_id = ? UNION SELECT 1 FROM product_sweetness_levels WHERE product_id = ? LIMIT 1');
+  $trackedStmt->execute([$productId, $productId, $productId]);
   $tracked = (bool) $trackedStmt->fetchColumn();
 
   $addonIds = array_values(array_unique(array_filter(
@@ -427,14 +574,40 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     $note = trim((string) ($detail['customization_note'] ?? $detail['note'] ?? ''));
     $leadingPart = trim((preg_split('/\s(?:·|-|–)\s/u', $note, 2)[0] ?? ''));
     $sizeLabel = in_array($leadingPart, $sizeLabels, true) ? $leadingPart : '';
-    $cacheKey = $productId . '|' . $sizeLabel;
-    if (!array_key_exists($cacheKey, $recipeCache)) {
-      $recipeCache[$cacheKey] = inventoryRecipeForProduct($db, $productId, $sizeLabel);
+    $sweetnessPercent = isset($detail['sweetness_percent']) ? (int) $detail['sweetness_percent'] : inventorySweetnessPercentFromSelection((string) ($detail['sugar_level'] ?? ''));
+    if ($sweetnessPercent === null) {
+      foreach (preg_split('/\s(?:·|-|–)\s/u', $note) as $notePart) {
+        $legacyPercent = inventorySweetnessPercentFromSelection(trim($notePart));
+        if ($legacyPercent !== null) { $sweetnessPercent = $legacyPercent; break; }
+      }
     }
-    if (!$recipeCache[$cacheKey]) {
+    $hasSweetenerSnapshot = false;
+    $detailId = (int) ($detail['id'] ?? 0);
+    $sweetenerSnapshots = [];
+    if ($detailId > 0) {
+      $snapshotStmt = $db->prepare('SELECT inventory_item_id, quantity_used_stock_unit FROM order_detail_sweetener_snapshots WHERE order_detail_id = ?');
+      $snapshotStmt->execute([$detailId]);
+      $sweetenerSnapshots = $snapshotStmt->fetchAll(PDO::FETCH_ASSOC);
+      $hasSweetenerSnapshot = (bool) $sweetenerSnapshots;
+    }
+    $cacheKey = $productId . '|' . $sizeLabel . '|' . ($hasSweetenerSnapshot ? 'snapshot' : (string) ($sweetnessPercent ?? ''));
+    if (!array_key_exists($cacheKey, $recipeCache)) {
+      $recipeCache[$cacheKey] = inventoryRecipeForProduct($db, $productId, $sizeLabel, $hasSweetenerSnapshot ? null : $sweetnessPercent);
+      if ($hasSweetenerSnapshot) {
+        $configured = inventorySweetnessConfig($db, $productId, $sizeLabel);
+        foreach ($configured['ingredient_ids'] as $sweetenerId) unset($recipeCache[$cacheKey][$sweetenerId]);
+        foreach ($sweetenerSnapshots as $snapshot) unset($recipeCache[$cacheKey][(int) $snapshot['inventory_item_id']]);
+      }
+    }
+    if (!$recipeCache[$cacheKey] && !$hasSweetenerSnapshot) {
       if (!array_key_exists($productId, $trackedProductCache)) {
-        $tracked = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? LIMIT 1');
-        $tracked->execute([$productId]);
+        $tracked = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? UNION SELECT 1 FROM product_sugar_recipes WHERE product_id = ? UNION SELECT 1 FROM product_sweetness_levels WHERE product_id = ? LIMIT 1');
+        try { $tracked->execute([$productId, $productId, $productId]); }
+        catch (PDOException $e) {
+          if (!str_starts_with((string) $e->getCode(), '42')) throw $e;
+          $tracked = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? LIMIT 1');
+          $tracked->execute([$productId]);
+        }
         $trackedProductCache[$productId] = (bool) $tracked->fetchColumn();
       }
       if ($trackedProductCache[$productId]) {
@@ -443,6 +616,13 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     }
     foreach ($recipeCache[$cacheKey] as $itemId => $amountPerUnit) {
       $usage[$itemId] = ($usage[$itemId] ?? 0.0) + ((float) $amountPerUnit * $quantity);
+    }
+
+    if ($hasSweetenerSnapshot) {
+      foreach ($sweetenerSnapshots as $snapshot) {
+        $itemId = (int) $snapshot['inventory_item_id'];
+        $usage[$itemId] = ($usage[$itemId] ?? 0.0) + (float) $snapshot['quantity_used_stock_unit'];
+      }
     }
 
     $hasAddonSnapshot = false;
@@ -593,6 +773,12 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
 {
   $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
   if (!$productIds) return [];
+  $productStmt = $db->prepare(
+    'SELECT id, has_sizes, has_sugar FROM products WHERE id IN (' . implode(',', array_fill(0, count($productIds), '?')) . ')'
+  );
+  $productStmt->execute($productIds);
+  $products = [];
+  foreach ($productStmt->fetchAll(PDO::FETCH_ASSOC) as $product) $products[(int) $product['id']] = $product;
   $stmt = $db->prepare(
     'SELECT pi.product_id, pi.inventory_item_id, pi.qty_per_unit, pi.size_label, pi.recipe_unit, i.unit
        FROM product_ingredients pi JOIN inventory_items i ON i.id = pi.inventory_item_id
@@ -600,19 +786,23 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
   );
   $stmt->execute($productIds);
   $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-  $availability = array_fill_keys($productIds, true);
-  if (!$rows) return $availability;
-
-  $productStmt = $db->prepare(
-    'SELECT id, has_sizes FROM products WHERE id IN (' . implode(',', array_fill(0, count($productIds), '?')) . ')'
-  );
-  $productStmt->execute($productIds);
-  $hasSizes = [];
-  foreach ($productStmt->fetchAll(PDO::FETCH_ASSOC) as $product) {
-    $hasSizes[(int) $product['id']] = (bool) $product['has_sizes'];
+  $sugarRows = [];
+  try {
+    $sugarStmt = $db->prepare(
+      'SELECT sr.product_id, sr.inventory_item_id, sr.size_label, sr.full_sugar_qty, sr.recipe_unit, i.unit
+         FROM product_sugar_recipes sr JOIN inventory_items i ON i.id = sr.inventory_item_id
+        WHERE sr.product_id IN (' . implode(',', array_fill(0, count($productIds), '?')) . ')'
+    );
+    $sugarStmt->execute($productIds);
+    $sugarRows = $sugarStmt->fetchAll(PDO::FETCH_ASSOC);
+  } catch (PDOException $e) {
+    if (!str_starts_with((string) $e->getCode(), '42')) throw $e; // older database before migration
   }
+  $availability = array_fill_keys($productIds, true);
+  if (!$rows && !$sugarRows) return $availability;
 
-  $stock = inventoryStockSnapshot($db, array_column($rows, 'inventory_item_id'));
+  $itemIds = array_merge(array_column($rows, 'inventory_item_id'), array_column($sugarRows, 'inventory_item_id'));
+  $stock = inventoryStockSnapshot($db, $itemIds);
   $byProduct = [];
   foreach ($rows as $row) {
     $pid = (int) $row['product_id'];
@@ -620,14 +810,22 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
     $itemId = (int) $row['inventory_item_id'];
     $byProduct[$pid][$size][$itemId] = inventoryQuantityInStockUnit($db, $itemId, (float) $row['qty_per_unit'], (string) ($row['recipe_unit'] ?: $row['unit']));
   }
-  $activeSizes = inventorySizeLabels($db);
+  $sugarByProduct = [];
+  foreach ($sugarRows as $row) {
+    $pid = (int) $row['product_id'];
+    $itemId = (int) $row['inventory_item_id'];
+    $sugarByProduct[$pid][(string) $row['size_label']][$itemId] = inventoryQuantityInStockUnit($db, $itemId, (float) $row['full_sugar_qty'], (string) ($row['recipe_unit'] ?: $row['unit']));
+  }
   foreach ($productIds as $pid) {
-    if (empty($byProduct[$pid])) continue;
-    $sizes = !empty($hasSizes[$pid]) ? $activeSizes : [''];
+    if (empty($products[$pid])) continue;
+    if (empty($byProduct[$pid]) && empty($sugarByProduct[$pid])) continue;
+    $sizes = !empty($products[$pid]['has_sizes']) ? inventorySizeLabels($db) : [''];
     $canMake = false;
     foreach ($sizes as $size) {
       $recipe = $byProduct[$pid][''] ?? [];
       foreach (($byProduct[$pid][$size] ?? []) as $itemId => $amount) $recipe[$itemId] = $amount;
+      foreach (($sugarByProduct[$pid][''] ?? []) as $itemId => $amount) $recipe[$itemId] = $amount;
+      foreach (($sugarByProduct[$pid][$size] ?? []) as $itemId => $amount) $recipe[$itemId] = $amount;
       $recipe = array_filter($recipe, static fn($amount) => (float) $amount > 0);
       if (!$recipe) continue;
       $fits = true;
@@ -649,7 +847,7 @@ function inventoryProductAvailabilityMap(PDO $db, array $productIds): array
 
 function inventoryOrderRequirements(PDO $db, int $orderId): array
 {
-  $stmt = $db->prepare('SELECT id, product_id, quantity, customization_note FROM order_details WHERE order_id = ?');
+  $stmt = $db->prepare('SELECT id, product_id, quantity, customization_note, sugar_level, sweetness_percent FROM order_details WHERE order_id = ?');
   $stmt->execute([$orderId]);
   return inventoryRequirementsForDetails($db, $stmt->fetchAll(PDO::FETCH_ASSOC));
 }
@@ -709,7 +907,10 @@ function deductInventoryForOrder(PDO $db, int $orderId, string $actorRole, ?int 
     $stmt->execute([$orderId]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $reservedForOrder[(int) $row['inventory_item_id']] = (float) $row['reserved_quantity'];
   }
-  $usage = inventoryOrderRequirements($db, $orderId);
+  // A pre-order's reservation is the recipe snapshot from checkout time.
+  // Keep that exact amount through preparation even if an admin edits the
+  // product recipe or its sugar-level quantities after the order was placed.
+  $usage = $reservedForOrder ?: inventoryOrderRequirements($db, $orderId);
   $stock = inventoryStockSnapshot($db, array_keys($usage), true);
   foreach ($usage as $itemId => $required) {
     if (!isset($stock[$itemId])) throw new RuntimeException('An inventory item in this product recipe no longer exists.');

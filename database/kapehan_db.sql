@@ -860,6 +860,11 @@ CREATE TABLE `orders` (
   `faculty_id` int UNSIGNED DEFAULT NULL,
   `cashier_id` int UNSIGNED DEFAULT NULL COMMENT 'NULL until cashier processes',
   `total_amount` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `subtotal_amount` decimal(10,2) DEFAULT NULL,
+  `vat_amount` decimal(10,2) DEFAULT NULL,
+  `vat_exemption_amount` decimal(10,2) DEFAULT NULL,
+  `discount_type` enum('none','pwd','senior') DEFAULT NULL,
+  `discount_amount` decimal(10,2) DEFAULT NULL,
   `notes` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
   `delivery_location` varchar(255) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1068,6 +1073,10 @@ CREATE TABLE `products` (
   `price` decimal(8,2) NOT NULL,
   `image_path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `is_available` tinyint(1) NOT NULL DEFAULT '1',
+  `is_signature` tinyint(1) NOT NULL DEFAULT '0',
+  `is_new_arrival` tinyint(1) NOT NULL DEFAULT '0',
+  `spotlight_pinned` tinyint(1) NOT NULL DEFAULT '0',
+  `spotlight_pinned_until` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1677,7 +1686,8 @@ INSERT INTO `schema_migrations` (`version`, `checksum`, `applied_at`) VALUES
 ('2026_10_25_add_registration_conflict_recovery.sql', 'aeed1239f0f35606a0e065c5f62b2e885a1f96b6fd729882b42b5bd9f665d1d2', '2026-10-25 00:00:00'),
 ('2026_10_28_add_inventory_cost_snapshots.sql', 'DC3F65F3CB8B7B2D169DA31B9283AD603B15B5F03CC5601B37352A9C987F5ED6', '2026-10-28 00:00:00'),
 ('2026_10_28_add_walkin_preparation_tracking.sql', '476E2CCAAF6FC1D671F29F4484744693B8C176E120004C56B9A079032868BD8C', '2026-10-28 00:00:00'),
-('2026_10_28_add_asap_preparation_workload_limit.sql', 'B3B6C33C3928D1451877B7510E24B31B4FF1DA0BD767E82FF24E49A64F18F9C0', '2026-10-28 00:00:00');
+('2026_10_28_add_asap_preparation_workload_limit.sql', 'B3B6C33C3928D1451877B7510E24B31B4FF1DA0BD767E82FF24E49A64F18F9C0', '2026-10-28 00:00:00'),
+('2026_11_06_add_privilege_discount_breakdown.sql', 'fc1bb919edb019ca23dfc4ff669e10fdf57f479d2f92471e42609ae47e54b9f1', '2026-11-06 00:00:00');
 
 CREATE TABLE `registration_conflict_reports` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -1968,7 +1978,9 @@ ALTER TABLE `payment_denominations`
 --
 ALTER TABLE `products`
   ADD PRIMARY KEY (`id`),
-  ADD KEY `fk_product_category` (`category_id`);
+  ADD KEY `fk_product_category` (`category_id`),
+  ADD KEY `idx_products_signature_menu` (`is_signature`,`is_available`,`archived_at`),
+  ADD KEY `idx_products_new_arrival_menu` (`is_new_arrival`,`is_available`,`created_at`);
 
 --
 -- Indexes for table `product_addons`

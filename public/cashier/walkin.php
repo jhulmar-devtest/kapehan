@@ -148,10 +148,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['process_order'])) {
         }
       }
       $orderId = (int)$db->lastInsertId();
-      $stmt = $db->prepare("INSERT INTO order_details (order_id,product_id,quantity,price_at_time,subtotal,customization_note) VALUES (?,?,?,?,?,?)");
+      $stmt = $db->prepare("INSERT INTO order_details (order_id,product_id,quantity,price_at_time,subtotal,customization_note,sugar_level,sweetness_percent,sweetness_measure_snapshot) VALUES (?,?,?,?,?,?,?,?,?)");
       foreach ($details as $d) {
-        $stmt->execute([$orderId, $d['product_id'], $d['qty'], $d['price'], $d['sub'], $d['note']]);
-        saveOrderLineAddonSnapshots($db, (int) $db->lastInsertId(), $d['addons']);
+        $stmt->execute([$orderId, $d['product_id'], $d['qty'], $d['price'], $d['sub'], $d['note'], $d['sugar_level'], $d['sweetness_percent'], $d['sweetness_measure_snapshot']]);
+        $detailId = (int) $db->lastInsertId();
+        saveOrderLineAddonSnapshots($db, $detailId, $d['addons']);
+        saveOrderLineSweetenerSnapshots($db, $detailId, $d['qty'], $d['sweetener_ingredients']);
       }
       $db->prepare("INSERT INTO payments (order_id,drawer_day_id,payment_method,amount_paid,change_given,reference_number,payment_status,paid_at) VALUES (?,?,?,?,?,?,?,NOW())")
         ->execute([$orderId, $drawerDayId, $payMethod, $cash, $change, $gcashRef, PAY_STATUS_PAID]);
@@ -2980,6 +2982,7 @@ layoutHeader('Walk-in POS', '');
       displayed_price: item.price,
       size: item.size || '',
       sugar: item.sugar || '',
+      sweetness_percent: item.sweetness_percent ?? null,
       addon_ids: item.addonIds || [],
       addon_quantities: item.addonQuantities || {},
       note: item.customNote || ''
@@ -3320,24 +3323,34 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-sugar-group {
-    display: flex;
-    gap: var(--space-2);
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
   }
 
   .pm-sugar-btn {
-    height: 36px;
-    padding: 0 14px;
-    border-radius: var(--radius-full);
+    min-height: 58px;
+    height: auto;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
     border: 1.5px solid var(--border-color);
     background: var(--surface-color);
-    font-size: 0.84rem;
+    font-size: 0.88rem;
     font-weight: 600;
     color: var(--text-muted);
     cursor: pointer;
     transition: all var(--transition-fast);
     font-family: inherit;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    text-align: center;
+    white-space: normal;
   }
+
+  .pm-sugar-btn .sweetness-option-detail { font-size: .74rem; line-height: 1.35; font-weight: 500; }
 
   .pm-sugar-btn:hover {
     border-color: var(--primary-color);
@@ -3348,6 +3361,7 @@ layoutHeader('Walk-in POS', '');
     background: var(--primary-color);
     color: var(--text-on-primary);
     border-color: var(--primary-color);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 18%, transparent);
   }
 
   .pm-addon-grid {
@@ -3609,9 +3623,8 @@ layoutHeader('Walk-in POS', '');
       <div id="pm-section-size">
         <div class="pm-section-label">Size</div>
         <div class="pm-size-group">
-          <?php foreach ($posSizeOptions as $sizeOption): $sz = $sizeOption['label'];
-            $adj = (float) $sizeOption['price_adjustment']; ?>
-            <button class="pm-size-btn" onclick="document.querySelectorAll('.pm-size-btn').forEach(b=>b.classList.remove('active'));this.classList.add('active');posRecalc();posUpdateStockEstimate();">
+          <?php foreach ($posSizeOptions as $sizeOption): $sz = $sizeOption['label']; ?>
+            <button class="pm-size-btn" onclick="document.querySelectorAll('.pm-size-btn').forEach(b=>b.classList.remove('active'));this.classList.add('active');posRecalc();if(_pos.hasSugar)posLoadSweetnessOptions(_pos.sweetnessPercent);else posUpdateStockEstimate();">
               <span class="pm-size-name"><?= $sz ?></span>
               <span class="pm-size-adj">₱0.00</span>
             </button>
@@ -3619,12 +3632,8 @@ layoutHeader('Walk-in POS', '');
         </div>
       </div>
       <div id="pm-section-sugar">
-        <div class="pm-section-label">Sugar Level</div>
-        <div class="pm-sugar-group">
-          <?php foreach (['Full Sugar', 'Less Sugar', '50% Sugar', 'No Sugar'] as $sl): ?>
-            <button class="pm-sugar-btn" onclick="document.querySelectorAll('.pm-sugar-btn').forEach(b=>b.classList.remove('active'));this.classList.add('active');"><?= $sl ?></button>
-          <?php endforeach; ?>
-        </div>
+        <div class="pm-section-label">Sweetness</div>
+        <div class="pm-sugar-group" id="pm-sweetness-options"></div>
       </div>
       <div id="pm-section-addons">
         <div class="pm-section-label">Add-ons</div>
@@ -3665,9 +3674,11 @@ layoutHeader('Walk-in POS', '');
 
 <script>
   const POS_SIZES = <?= json_encode(array_map(static fn($s) => ['label' => $s['label'], 'adj' => (float) $s['price_adjustment']], $posSizeOptions), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-  const POS_SUGAR = ['Full Sugar', 'Less Sugar', '50% Sugar', 'No Sugar'];
+  const POS_LEGACY_SWEETNESS = {'No Sugar':0,'50% Sugar':50,'Less Sugar':75,'Full Sugar':100};
 
   let _posStockRequest = 0;
+  let _posSweetnessRequest = 0;
+  let _posModalRequest = 0;
   let _posSplitSequence = 0;
   let _pos = {
     id: null,
@@ -3676,6 +3687,10 @@ layoutHeader('Walk-in POS', '');
     imgPath: null,
     hasSizes: false,
     hasSugar: false,
+    sweetnessOptions: [],
+    sweetnessPercent: null,
+    sweetnessLoading: false,
+    sweetnessError: false,
     hasAddons: false,
     addons: [],
     stockEstimate: null,
@@ -3685,6 +3700,7 @@ layoutHeader('Walk-in POS', '');
   };
 
   function openPosModal(id, name, basePrice, imgPath, hasSizes, hasSugar, hasAddons, editKey = null) {
+    const modalRequest = ++_posModalRequest;
     const existingItem = editKey && cart[editKey] ? cart[editKey] : null;
     _pos = {
       id,
@@ -3693,6 +3709,10 @@ layoutHeader('Walk-in POS', '');
       imgPath,
       hasSizes: !!hasSizes,
       hasSugar: !!hasSugar,
+      sweetnessOptions: [],
+      sweetnessPercent: existingItem?.sweetness_percent ?? POS_LEGACY_SWEETNESS[existingItem?.sugar] ?? null,
+      sweetnessLoading: !!hasSugar,
+      sweetnessError: false,
       hasAddons: !!hasAddons,
       addons: [],
       addonQuantities: existingItem ? {...(existingItem.addonQuantities || {})} : {},
@@ -3704,8 +3724,9 @@ layoutHeader('Walk-in POS', '');
       maxToAdd: null
     };
 
-    document.getElementById('pm-section-size').style.display = hasSizes ? '' : 'none';
-    document.getElementById('pm-section-sugar').style.display = hasSugar ? '' : 'none';
+    document.getElementById('pm-section-size').style.display = _pos.hasSizes ? '' : 'none';
+    document.getElementById('pm-section-sugar').style.display = 'none';
+    document.getElementById('pm-sweetness-options').innerHTML = hasSugar ? '<span class="pm-no-addons">Loading options…</span>' : '';
     document.getElementById('pm-section-addons').style.display = hasAddons ? '' : 'none';
 
     document.getElementById('pm-name').textContent = name;
@@ -3731,9 +3752,7 @@ layoutHeader('Walk-in POS', '');
     }
 
     const selectedSize = existingItem ? POS_SIZES.findIndex(size => size.label === existingItem.size) : 0;
-    const selectedSugar = existingItem ? POS_SUGAR.indexOf(existingItem.sugar) : 0;
     document.querySelectorAll('.pm-size-btn').forEach((b, i) => b.classList.toggle('active', i === Math.max(0, selectedSize)));
-    document.querySelectorAll('.pm-sugar-btn').forEach((b, i) => b.classList.toggle('active', i === Math.max(0, selectedSugar)));
     document.getElementById('pm-notes').value = existingItem?.customNote || '';
     document.getElementById('pm-qty').value = existingItem ? existingItem.qty : 1;
 
@@ -3764,6 +3783,57 @@ layoutHeader('Walk-in POS', '');
     posRecalc();
     document.getElementById('pos-modal').classList.add('open');
     document.body.style.overflow = 'hidden';
+    if (hasSugar) posLoadSweetnessOptions(existingItem?.sweetness_percent ?? POS_LEGACY_SWEETNESS[existingItem?.sugar] ?? null, modalRequest);
+    else posUpdateStockEstimate();
+  }
+
+  async function posLoadSweetnessOptions(preferredPercent = null, modalRequest = _posModalRequest) {
+    const sweetnessRequest = ++_posSweetnessRequest;
+    _pos.sweetnessLoading = true;
+    _pos.sweetnessError = false;
+    _pos.stockLoading = true;
+    document.getElementById('pm-section-sugar').style.display = 'none';
+    posRecalc();
+    try {
+      const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
+      const sizeLabel = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.label || '') : '';
+      const params = new URLSearchParams({product_id: String(_pos.id), size_label: sizeLabel});
+      const response = await fetch(`${POS_APP_URL}/api/sweetness-options.php?${params}`);
+      const data = await response.json();
+      if (modalRequest !== _posModalRequest || sweetnessRequest !== _posSweetnessRequest) return;
+      if (!response.ok || !data.success) throw new Error(data.error || 'Could not load sweetness options.');
+      _pos.sweetnessOptions = Array.isArray(data.options) ? data.options : [];
+      const wanted = Number(preferredPercent);
+      const selected = _pos.sweetnessOptions.find(option => Number(option.percent) === wanted)
+        || _pos.sweetnessOptions.find(option => Number(option.percent) === 100)
+        || _pos.sweetnessOptions[0];
+      _pos.sweetnessPercent = selected ? Number(selected.percent) : null;
+      const container = document.getElementById('pm-sweetness-options');
+      container.innerHTML = _pos.sweetnessOptions.map(option => {
+        const details = Array.isArray(option.details) ? option.details : [];
+        return `<button type="button" class="pm-sugar-btn ${Number(option.percent) === _pos.sweetnessPercent ? 'active' : ''}" data-percent="${Number(option.percent)}" aria-pressed="${Number(option.percent) === _pos.sweetnessPercent}" onclick="posPickSweetness(${Number(option.percent)})"><span>${e(option.label)}</span>${details.length ? `<small class="sweetness-option-detail">${details.map(e).join(' · ')}</small>` : ''}</button>`;
+      }).join('');
+      _pos.sweetnessLoading = false;
+      document.getElementById('pm-section-sugar').style.display = _pos.sweetnessOptions.length ? '' : 'none';
+      posUpdateStockEstimate();
+    } catch (error) {
+      if (modalRequest !== _posModalRequest || sweetnessRequest !== _posSweetnessRequest) return;
+      _pos.sweetnessLoading = false;
+      _pos.sweetnessError = true;
+      document.getElementById('pm-section-sugar').style.display = '';
+      document.getElementById('pm-sweetness-options').textContent = 'Could not load sweetness options. Close and reopen this item to try again.';
+      posRecalc();
+    }
+  }
+
+  function posPickSweetness(percent) {
+    _pos.sweetnessPercent = Number(percent);
+    document.querySelectorAll('.pm-sugar-btn').forEach(button => {
+      const active = Number(button.dataset.percent) === _pos.sweetnessPercent;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    posRecalc();
     posUpdateStockEstimate();
   }
 
@@ -3841,9 +3911,8 @@ layoutHeader('Walk-in POS', '');
 
   function posCurrentCartLineKey() {
     const sizeIndex = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
-    const sugarIndex = [...document.querySelectorAll('.pm-sugar-btn')].findIndex(button => button.classList.contains('active'));
     const size = _pos.hasSizes ? (POS_SIZES[sizeIndex]?.label ?? 'Medium') : null;
-    const sugar = _pos.hasSugar ? (POS_SUGAR[sugarIndex] ?? 'Full Sugar') : null;
+    const sugar = _pos.sweetnessPercent === null ? null : String(_pos.sweetnessPercent);
     const addonLabels = [];
     document.querySelectorAll('.pm-addon-cb:checked').forEach(checkbox => {
       const addon = _pos.addons.find(item => Number(item.id) === Number(checkbox.dataset.id));
@@ -3858,6 +3927,8 @@ layoutHeader('Walk-in POS', '');
     const box = document.getElementById('pm-stock-info');
     const addButton = document.getElementById('pm-add-btn');
     if (!_pos.id || !box || !addButton) return;
+    if (_pos.sweetnessLoading) { _pos.stockLoading = true; addButton.disabled = true; return; }
+    if (_pos.sweetnessError) { _pos.stockLoading = false; addButton.disabled = true; box.style.display = ''; box.textContent = 'Sweetness options could not be loaded. Close and reopen this item to try again.'; return; }
     const requestId = ++_posStockRequest;
     _pos.stockRequest = requestId;
     _pos.stockLoading = true;
@@ -3875,6 +3946,7 @@ layoutHeader('Walk-in POS', '');
       const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
       if (POS_SIZES[sizeIdx]?.label) params.set('size_label', POS_SIZES[sizeIdx].label);
     }
+    if (_pos.sweetnessPercent !== null) params.set('sweetness_percent', String(_pos.sweetnessPercent));
     document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => { params.append('addon_ids[]', cb.dataset.id); params.append(`addon_quantities[${cb.dataset.id}]`, _pos.addonQuantities[cb.dataset.id] || 1); });
     try {
       const response = await fetch(`${POS_APP_URL}/api/product-stock-estimate.php?${params.toString()}`);
@@ -3926,6 +3998,8 @@ layoutHeader('Walk-in POS', '');
 
   function closePosModal() {
     _posStockRequest++;
+    _posModalRequest++;
+    _posSweetnessRequest++;
     document.getElementById('pos-modal').classList.remove('open');
     document.body.style.overflow = '';
   }
@@ -3952,8 +4026,9 @@ layoutHeader('Walk-in POS', '');
     document.getElementById('pm-total').textContent = '₱' + (unitPrice * qty).toFixed(2);
     document.getElementById('pm-qty-plus').disabled = _pos.stockLoading || qty >= posModalMaxQty();
     document.getElementById('pm-qty-minus').disabled = qty <= 1;
-    document.getElementById('pm-add-btn').disabled = _pos.stockLoading || _pos.maxToAdd === 0 || qty > posModalMaxQty();
-    document.getElementById('pm-add-another-btn').disabled = _pos.stockLoading || _pos.maxToAdd === 0 || qty > posModalMaxQty();
+    const cannotAdd = _pos.stockLoading || _pos.sweetnessLoading || _pos.sweetnessError || _pos.maxToAdd === 0 || qty > posModalMaxQty();
+    document.getElementById('pm-add-btn').disabled = cannotAdd;
+    document.getElementById('pm-add-another-btn').disabled = cannotAdd;
     const splitButton = document.getElementById('pm-split-btn');
     const originalLine = _pos.editKey ? cart[_pos.editKey] : null;
     const primaryLabel = document.getElementById('pm-add-label');
@@ -3963,7 +4038,7 @@ layoutHeader('Walk-in POS', '');
       primaryLabel.textContent = willAutoSplit ? `Split ${qty} from ${originalLine.qty}` : 'Save Changes';
     }
     if (splitButton && !splitButton.hidden) {
-      splitButton.disabled = _pos.stockLoading || !originalLine || qty >= Number(originalLine.qty) || qty > posModalMaxQty();
+      splitButton.disabled = cannotAdd || !originalLine || qty >= Number(originalLine.qty) || qty > posModalMaxQty();
       splitButton.textContent = `Split ${qty} drink${qty === 1 ? '' : 's'} into separate line`;
       splitButton.title = originalLine && qty >= Number(originalLine.qty)
         ? 'Set a quantity smaller than the existing line to split off part of it.'
@@ -3973,12 +4048,12 @@ layoutHeader('Walk-in POS', '');
 
   function posAddToCart(splitSelectedQuantity = false, addAnother = false) {
     const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(b => b.classList.contains('active'));
-    const sugarIdx = [...document.querySelectorAll('.pm-sugar-btn')].findIndex(b => b.classList.contains('active'));
-    const size = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.label ?? 'Medium') : null;
+    const size = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.label ?? null) : null;
     const sizeAdj = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.adj ?? 0) : 0;
-    const sugar = _pos.hasSugar ? (POS_SUGAR[sugarIdx] ?? 'Full Sugar') : null;
+    const sweetnessPercent = _pos.sweetnessPercent;
+    const sugar = _pos.sweetnessOptions.find(option => Number(option.percent) === Number(sweetnessPercent))?.label || null;
     const qty = Math.max(1, parseInt(document.getElementById('pm-qty').value) || 1);
-    if (_pos.stockLoading || _pos.maxToAdd === 0 || (_pos.maxToAdd !== null && qty > _pos.maxToAdd)) return;
+    if (_pos.stockLoading || _pos.sweetnessLoading || _pos.sweetnessError || _pos.maxToAdd === 0 || (_pos.maxToAdd !== null && qty > _pos.maxToAdd)) return;
     const originalLine = _pos.editKey ? cart[_pos.editKey] : null;
     if (splitSelectedQuantity && (!originalLine || qty >= Number(originalLine.qty))) return;
     const notes = document.getElementById('pm-notes').value.trim();
@@ -4013,7 +4088,7 @@ layoutHeader('Walk-in POS', '');
     }
 
     const finalPrice = _pos.basePrice + sizeAdj + addonTotal;
-    const key = posCartLineKey(_pos.id, size, sugar, chosenAddons, notes);
+    const key = posCartLineKey(_pos.id, size, sweetnessPercent === null ? null : String(sweetnessPercent), chosenAddons, notes);
     const originalBaseKey = originalLine?.lineBaseKey || _pos.editKey;
     const shouldSplit = splitSelectedQuantity || (!!originalLine && qty < Number(originalLine.qty) && key !== originalBaseKey);
     if (shouldSplit && (!originalLine || qty >= Number(originalLine.qty))) return;
@@ -4033,6 +4108,7 @@ layoutHeader('Walk-in POS', '');
       customNote: notes,
       size,
       sugar,
+      sweetness_percent: sweetnessPercent,
       addonIds: chosenAddonIds,
       addonQuantities: {..._pos.addonQuantities},
       addonDetails,

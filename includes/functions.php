@@ -618,12 +618,13 @@ function gcashPaymentNumber(): string
  * gcashRefInUse()      - true if another pending/paid GCash payment already
  *                        used this reference (failed/refunded ones don't count).
  */
-/** True when PayMongo is configured and enabled for new checkouts. */
+/** Hosted PayMongo checkout is paused; manual GCash is the active preorder method. */
 function paymongoEnabled(): bool
 {
-  return defined('PAYMONGO_SECRET_KEY')
-    && trim((string) PAYMONGO_SECRET_KEY) !== ''
-    && getSetting('paymongo_enabled', '1') === '1';
+  // Hosted checkout is intentionally paused while Kapehan uses manual GCash.
+  // Existing PayMongo payment records and webhook reconciliation remain
+  // available; only creation of new hosted checkouts is disabled.
+  return false;
 }
 
 function normalizeGcashRef(string $raw): string

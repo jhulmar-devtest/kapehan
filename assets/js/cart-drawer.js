@@ -25,14 +25,23 @@ function formatPeso(amount) {
   return "\u20b1" + Number(amount || 0).toFixed(2);
 }
 
-const gcashReferenceInput = document.getElementById("refNo");
-if (gcashReferenceInput) {
-  gcashReferenceInput.maxLength = Number(window.GCASH_REF_DIGITS) || 13;
-  gcashReferenceInput.addEventListener("input", () => {
-    const maxDigits = Number(window.GCASH_REF_DIGITS) || 13;
-    gcashReferenceInput.value = gcashReferenceInput.value.replace(/\D/g, "").slice(0, maxDigits);
-  });
-}
+const gcashProofInput = document.getElementById("paymentProofFile");
+gcashProofInput?.addEventListener("change", () => {
+  const file = gcashProofInput.files?.[0];
+  const wrap = document.getElementById("paymentProofPreviewWrap");
+  const image = document.getElementById("paymentProofPreview");
+  const status = document.getElementById("paymentProofOcrStatus");
+  if (!file || !wrap || !image) { if (wrap) wrap.hidden = true; return; }
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) {
+    gcashProofInput.value = "";
+    wrap.hidden = true;
+    showToast("warning", "Choose a JPG, PNG, or WebP screenshot under 4 MB.");
+    return;
+  }
+  image.src = URL.createObjectURL(file);
+  wrap.hidden = false;
+  if (status) status.textContent = "Screenshot preview. The system will read the reference when you submit.";
+});
 
 /* ── Toasts (replaces browser alert() for all inline feedback) ── */
 function showToast(type, message, timeout = 4500) {
@@ -71,6 +80,13 @@ function renderCartBadge() {
   if (!badge) return;
   badge.style.display = qty > 0 ? "flex" : "none";
   badge.textContent = qty;
+  const menuCartButton = document.getElementById("menuCartButton");
+  if (menuCartButton) {
+    menuCartButton.setAttribute(
+      "aria-label",
+      qty > 0 ? `Cart, ${qty} ${qty === 1 ? "item" : "items"}` : "Cart, empty",
+    );
+  }
 
   const byProduct = {};
   cart.forEach(
@@ -720,6 +736,7 @@ function reorder(orderId) {
           image: item.image_path || null,
           size: item.size || null,
           sugar: item.sugar || null,
+          sweetness_percent: item.sweetness_percent ?? null,
           addons: item.addons || [],
           addon_ids: item.addon_ids || [],
           addon_quantities: item.addon_quantities || {},
@@ -795,7 +812,10 @@ function proceedToPayment() {
   const loyaltyDiscount = document.getElementById("paymentLoyaltyDiscount");
   if (loyaltyDiscount)
     loyaltyDiscount.textContent = `−₱${redemption.discount.toFixed(2)} (${redemption.points} points for ${redemption.productName})`;
-  document.getElementById("refNo").value = "";
+  const proofInput = document.getElementById("paymentProofFile");
+  if (proofInput) proofInput.value = "";
+  const previewWrap = document.getElementById("paymentProofPreviewWrap");
+  if (previewWrap) previewWrap.hidden = true;
   const free = cartTotalAfterPoints(cart) <= 0;
   configurePaymentModal(
     free ? "free" : window.PAYMONGO_ENABLED ? "gateway" : "manual",
@@ -812,7 +832,7 @@ function cartTotalAfterPoints(cart = getCart()) {
 // (a customer can edit the cart and come back):
 //   free    - points cover everything: nothing to pay, no GCash details
 //   gateway - online GCash through PayMongo: no manual reference number
-//   manual  - send money and paste the reference number
+//   manual  - send money and upload a screenshot for automatic reference reading
 function configurePaymentModal(mode) {
   const modal = document.getElementById("paymentModal");
   const heading = document.getElementById("paymentHeading");
@@ -835,9 +855,11 @@ function configurePaymentModal(mode) {
   ["gcashPaymentName", "gcashPaymentNumber"].forEach((id) =>
     show(document.getElementById(id)?.closest(".confirm-row"), manual),
   );
-  show(document.getElementById("refNo"), manual);
-  show(modal.querySelector('label[for="refNo"]'), manual);
   show(modal.querySelector("p.cart-hint"), manual);
+  show(document.getElementById("paymentProofFile"), manual);
+  show(modal.querySelector('label[for="paymentProofFile"]'), manual);
+  show(document.getElementById("paymentProofHint"), manual);
+  show(document.getElementById("gcashQrPayment"), manual);
 
   if (mode === "free") {
     if (heading) heading.textContent = "Place your order";
@@ -880,22 +902,14 @@ function submitOrder() {
     );
     return;
   }
-  // Online GCash (PayMongo) needs no reference number; the manual flow does.
-  // An order fully covered by points needs neither.
+  // Manual GCash attaches a transaction screenshot. The server reads its
+  // reference number; customers cannot enter or override that value.
   const isFree = cartTotalAfterPoints(cart) <= 0;
   const useGateway = !!window.PAYMONGO_ENABLED && !isFree;
-  const refNo =
-    useGateway || isFree ? "" : document.getElementById("refNo").value.trim();
+  const proofFile = document.getElementById("paymentProofFile")?.files?.[0] || null;
   if (!useGateway && !isFree) {
-    if (!refNo) {
-      showToast("warning", "Please enter your GCash reference number.");
-      return;
-    }
-    if (!new RegExp(`^\\d{${window.GCASH_REF_DIGITS || 13}}$`).test(refNo)) {
-      showToast(
-        "warning",
-        `Please enter the ${window.GCASH_REF_DIGITS || 13}-digit GCash reference number from your receipt.`,
-      );
+    if (!proofFile) {
+      showToast("warning", "Please upload your successful GCash transaction screenshot.");
       return;
     }
   }
@@ -906,7 +920,6 @@ function submitOrder() {
   const placeBtn = document.getElementById("submitPaymentButton");
   const payload = {
     items: cart,
-    reference_no: refNo,
     pay_via: useGateway ? "paymongo" : "manual",
     notes: document.getElementById("cartNotes").value.trim(),
     delivery_location:
@@ -919,13 +932,20 @@ function submitOrder() {
   };
   placeBtn.disabled = true;
   placeBtn.textContent = "Submitting…";
+  const headers = { "X-CSRF-Token": CSRF_TOKEN };
+  let requestBody = JSON.stringify(payload);
+  if (!useGateway && !isFree) {
+    const formData = new FormData();
+    formData.append("payload", JSON.stringify(payload));
+    formData.append("payment_proof", proofFile);
+    requestBody = formData;
+  } else {
+    headers["Content-Type"] = "application/json";
+  }
   fetch(`${APP_URL}/api/checkout.php`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": CSRF_TOKEN,
-    },
-    body: JSON.stringify(payload),
+    headers,
+    body: requestBody,
   })
     .then((r) => r.json())
     .then((res) => {
@@ -994,6 +1014,12 @@ function openConfirmModal(res, meta) {
   document.getElementById("confPayment").textContent = res.free_order
     ? "Paid with points"
     : "GCash — pending verification";
+  const confirmSubheading = document.querySelector("#confirmModal .confirm-subheading");
+  if (confirmSubheading) {
+    confirmSubheading.textContent = res.payment_proof_submitted
+      ? "Your transaction screenshot was submitted. The cashier will verify the payment before preparing your order. You can track it under My Orders."
+      : "Show your order QR at the counter to claim it.";
+  }
   document.getElementById("confTotal").textContent =
     "\u20b1" + Number(res.total).toFixed(2);
   const redeemedRow = document.getElementById("confPointsRedeemedRow");
@@ -1017,6 +1043,16 @@ function closeConfirmModal() {
 /* ── Wiring: pickup-time refresh + keyboard support for pill-style pickers
    (size/sugar in the customize modal still use .pay-option styling) ── */
 document.addEventListener("DOMContentLoaded", () => {
+  const paymentProofInput = document.getElementById("paymentProofFile");
+  const paymentProofHint = document.getElementById("paymentProofHint");
+  if (paymentProofInput && paymentProofHint) {
+    paymentProofInput.addEventListener("change", () => {
+      const file = paymentProofInput.files?.[0];
+      paymentProofHint.textContent = file
+        ? `Selected: ${file.name}. The system will read its reference; the cashier will verify the payment.`
+        : "Upload the full successful-payment screen. The system reads the reference number automatically; the cashier still verifies the payment.";
+    });
+  }
   organizeCartFooter();
   const sidebar = document.getElementById("cartSidebar");
   if (sidebar) {

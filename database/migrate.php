@@ -156,7 +156,7 @@ try {
     $version = basename($file);
     $checksum = hash_file('sha256', $file);
     if (isset($applied[$version])) {
-      if (!hash_equals($applied[$version]['checksum'], $checksum)) {
+      if (!hash_equals(strtolower((string) $applied[$version]['checksum']), strtolower($checksum))) {
         throw new RuntimeException("Applied migration {$version} has changed. Restore the original file and create a new migration instead.");
       }
       continue;

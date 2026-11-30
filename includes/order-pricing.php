@@ -4,7 +4,7 @@
 function priceOrderLine(PDO $db, array $item): array
 {
   $productId = (int) ($item['product_id'] ?? $item['productId'] ?? 0);
-  $stmt = $db->prepare('SELECT p.id, p.name, p.price, p.has_sizes, p.is_available FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ? AND p.archived_at IS NULL AND c.archived_at IS NULL');
+  $stmt = $db->prepare('SELECT p.id, p.name, p.price, p.has_sizes, p.has_sugar, p.is_available FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ? AND p.archived_at IS NULL AND c.archived_at IS NULL');
   $stmt->execute([$productId]);
   $product = $stmt->fetch(PDO::FETCH_ASSOC);
   if (!$product || !(int) $product['is_available']) {
@@ -25,6 +25,33 @@ function priceOrderLine(PDO $db, array $item): array
     $sizeAdjustment = (float) $adjustment;
   } else {
     $size = '';
+  }
+
+  $sweetnessPercent = null;
+  $sweetnessLabel = null;
+  $sweetnessMeasureSnapshot = '';
+  $sweetenerIngredients = [];
+  $requestedSweetness = $item['sweetness_percent'] ?? $item['sweetness'] ?? $item['sugar'] ?? $item['sugar_level'] ?? '';
+  if (!is_scalar($requestedSweetness)) $requestedSweetness = '';
+  $requestedSweetness = trim((string) $requestedSweetness);
+  if ((int) $product['has_sugar'] === 1) {
+    $sweetnessOptions = inventorySweetnessOptions($db, $productId, $size);
+    if ($sweetnessOptions) {
+      $sweetnessPercent = $requestedSweetness === ''
+        ? (in_array(100, array_column($sweetnessOptions, 'percent'), true) ? 100 : (int) $sweetnessOptions[0]['percent'])
+        : inventorySweetnessPercentFromSelection($requestedSweetness);
+      $selectedOption = null;
+      foreach ($sweetnessOptions as $option) if ((int) $option['percent'] === $sweetnessPercent) $selectedOption = $option;
+      if (!$selectedOption) throw new RuntimeException('Choose an enabled sweetness option for ' . $product['name'] . '.');
+      $sweetnessLabel = (string) $selectedOption['label'];
+      $sweetnessMeasureSnapshot = implode(' · ', array_map('strval', $selectedOption['details'] ?? []));
+      $sweetnessConfig = inventorySweetnessConfig($db, $productId, $size, $sweetnessPercent);
+      $sweetenerIngredients = $sweetnessConfig['ingredients'];
+    } elseif ($requestedSweetness !== '' && inventorySweetnessPercentFromSelection($requestedSweetness) === null) {
+      throw new RuntimeException('Sweetness options are not configured for ' . $product['name'] . '. Refresh the menu and try again.');
+    }
+  } elseif ($requestedSweetness !== '') {
+    throw new RuntimeException('Sweetness options are not available for ' . $product['name'] . '. Refresh the menu and try again.');
   }
 
   $addonIds = $item['addon_ids'] ?? [];
@@ -96,8 +123,8 @@ function priceOrderLine(PDO $db, array $item): array
   }
   $notes = [];
   if ($size !== '') $notes[] = $size;
-  $sugar = trim((string) ($item['sugar'] ?? ''));
-  if ($sugar !== '') $notes[] = sanitizeString($sugar, 30);
+  if ($sweetnessLabel !== null) $notes[] = $sweetnessLabel;
+  if ($sweetnessMeasureSnapshot !== '') $notes[] = 'Sweetener: ' . $sweetnessMeasureSnapshot;
   if ($addons) $notes[] = '+' . implode(', +', array_map(static fn($addon) => $addon['name'] . ' ' . $addon['quantity'] . ' ' . $addon['measurement_unit'], $addons));
   $customNote = trim((string) ($item['custom_note'] ?? $item['customNote'] ?? $item['note'] ?? ''));
   if ($customNote !== '') $notes[] = sanitizeString($customNote, 180);
@@ -105,11 +132,38 @@ function priceOrderLine(PDO $db, array $item): array
   return [
     'product_id' => (int) $product['id'],
     'qty' => $qty,
+    'sugar_level' => $sweetnessLabel,
+    'sweetness_percent' => $sweetnessPercent,
+    'sweetness_measure_snapshot' => sanitizeString($sweetnessMeasureSnapshot, 300),
+    'sweetener_ingredients' => $sweetenerIngredients,
     'price' => $price,
     'sub' => round($price * $qty, 2),
     'note' => sanitizeString(implode(' · ', $notes), 300),
     'addons' => $addons,
   ];
+}
+
+/** Save exact selected sweetener use so later recipe edits cannot rewrite history. */
+function saveOrderLineSweetenerSnapshots(PDO $db, int $detailId, int $quantity, array $ingredients): void
+{
+  if (!$ingredients) return;
+  $stmt = $db->prepare(
+    'INSERT INTO order_detail_sweetener_snapshots
+      (order_detail_id, inventory_item_id, inventory_item_name_snapshot, quantity_per_drink_stock_unit, quantity_used_stock_unit, stock_unit_snapshot)
+     VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  foreach ($ingredients as $ingredient) {
+    $perDrink = (float) ($ingredient['quantity_stock_unit'] ?? 0);
+    if ($perDrink < 0) continue;
+    $stmt->execute([
+      $detailId,
+      (int) $ingredient['inventory_item_id'],
+      (string) $ingredient['inventory_item_name'],
+      round($perDrink, 3),
+      round($perDrink * $quantity, 3),
+      (string) $ingredient['stock_unit'],
+    ]);
+  }
 }
 
 /** Save add-on name, price and recipe snapshots against the newly inserted line. */

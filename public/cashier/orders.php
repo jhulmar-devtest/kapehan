@@ -1,7 +1,82 @@
 <?php
 require_once __DIR__ . '/../../config/init.php';
+require_once __DIR__ . '/../../includes/inventory.php';
+require_once __DIR__ . '/../../includes/loyalty.php';
+require_once __DIR__ . '/../../includes/cash-drawer.php';
 requireRole(ROLE_CASHIER);
 $db = Database::getInstance();
+
+// A walk-in cancellation is handled from its order record so the order,
+// payment, stock reversal, and (for cash) drawer payout stay consistent.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_walkin_order'])) {
+  verifyCsrf();
+  $orderId = (int) ($_POST['order_id'] ?? 0);
+  $reason = trim((string) ($_POST['cancel_reason'] ?? ''));
+  $refundReference = trim((string) ($_POST['refund_reference'] ?? ''));
+  $stockUnused = isset($_POST['stock_unused']) && $_POST['stock_unused'] === '1';
+  $refundIssued = isset($_POST['refund_issued']) && $_POST['refund_issued'] === '1';
+
+  try {
+    if ($orderId < 1) throw new RuntimeException('Select a valid order to cancel.');
+    if ($reason === '' || mb_strlen($reason) > 500) throw new RuntimeException('Enter a cancellation reason (up to 500 characters).');
+    if (!$stockUnused || !$refundIssued) throw new RuntimeException('Confirm that the order is unprepared and the refund has actually been returned before completing cancellation.');
+    if (!inventoryReservationSchemaAvailable($db)) throw new RuntimeException('Inventory reversal is not available because the inventory migration is missing. Ask an administrator to apply the current database migrations.');
+    if (!inventoryBatchSchemaAvailable($db) || !$db->query("SHOW TABLES LIKE 'inventory_order_batch_deductions'")->fetchColumn()) throw new RuntimeException('Batch-level inventory reversal is not installed. Apply the current inventory migrations before using this action.');
+    if (!$db->query("SHOW TABLES LIKE 'order_cancellation_requests'")->fetchColumn()) throw new RuntimeException('The cancellation workflow migration is missing. Apply the current database migrations before using this action.');
+
+    $db->beginTransaction();
+    $lock = $db->prepare(
+      "SELECT o.id, o.order_number, o.status, o.order_type, o.walkin_prep_status,
+              o.total_amount, o.cashier_id, p.payment_method, p.payment_status,
+              p.amount_paid, p.change_given, p.drawer_day_id, p.gateway
+         FROM orders o JOIN payments p ON p.order_id = o.id
+        WHERE o.id = ? FOR UPDATE"
+    );
+    $lock->execute([$orderId]);
+    $order = $lock->fetch(PDO::FETCH_ASSOC);
+    if (!$order || (int) $order['cashier_id'] !== (int) currentUserId()) throw new RuntimeException('This order is not available in your cashier account.');
+    if ($order['order_type'] !== ORDER_WALKIN) throw new RuntimeException('Only walk-in orders can be cancelled here.');
+    if ($order['status'] !== STATUS_CLAIMED || $order['walkin_prep_status'] !== 'preparing') throw new RuntimeException('This order is no longer eligible for cancellation. It may already be prepared, claimed, or cancelled.');
+    if ($order['payment_status'] !== PAY_STATUS_PAID) throw new RuntimeException('Only a paid order can be refunded here.');
+    $cashPayment = strtolower((string) $order['payment_method']) === 'cash';
+    if (!$cashPayment && ($refundReference === '' || mb_strlen($refundReference) > 100)) throw new RuntimeException('Enter the refund transaction reference (up to 100 characters) for this non-cash payment.');
+    if ($cashPayment && !$order['drawer_day_id']) throw new RuntimeException('This cash payment has no linked cash drawer. Ask an administrator to reconcile it before refunding.');
+
+    $existing = $db->prepare('SELECT id FROM order_cancellation_requests WHERE order_id = ? FOR UPDATE');
+    $existing->execute([$orderId]);
+    if ($existing->fetchColumn()) throw new RuntimeException('A cancellation record already exists for this order.');
+
+    restoreInventoryForCancelledOrder($db, $orderId, ROLE_CASHIER, (int) currentUserId(), true);
+    $db->prepare('UPDATE orders SET status = ?, locked_by = NULL, locked_at = NULL, lock_expire_at = NULL WHERE id = ? AND status = ?')
+      ->execute([STATUS_CANCELLED, $orderId, STATUS_CLAIMED]);
+    if ($db->rowCount() !== 1) throw new RuntimeException('The order status changed. Refresh and review it before retrying.');
+    $db->prepare('UPDATE payments SET payment_status = ?, updated_at = NOW() WHERE order_id = ? AND payment_status = ?')
+      ->execute([PAY_STATUS_REFUNDED, $orderId, PAY_STATUS_PAID]);
+    if ($db->rowCount() !== 1) throw new RuntimeException('The payment status changed. Refresh and review it before retrying.');
+
+    $recordReference = $cashPayment ? 'Cash refund at till' : $refundReference;
+    $db->prepare(
+      "INSERT INTO order_cancellation_requests
+        (order_id, requester_role, requester_id, reason, status, refund_reference, handled_by_cashier_id, handled_at)
+       VALUES (?, 'cashier', ?, ?, 'refunded', ?, ?, NOW())"
+    )->execute([$orderId, currentUserId(), $reason, $recordReference, currentUserId()]);
+    if ($cashPayment) {
+      $refundAmount = round((float) $order['amount_paid'] - (float) $order['change_given'], 2);
+      if ($refundAmount <= 0) throw new RuntimeException('The recorded cash payment amount is invalid; no refund was recorded.');
+      $db->prepare("INSERT INTO cash_drawer_movements (drawer_day_id, cashier_id, direction, amount, reason) VALUES (?, ?, 'out', ?, ?)")
+        ->execute([(int) $order['drawer_day_id'], currentUserId(), $refundAmount, 'Refund for walk-in order ' . $order['order_number']]);
+    }
+    loyaltyReverseOrder($db, $orderId, ROLE_CASHIER, (int) currentUserId());
+    $db->commit();
+    auditLog(ROLE_CASHIER, currentUserId(), 'cancel_refund_walkin_order', 'orders', $orderId);
+    flash('global', 'Walk-in order cancelled. The refund was recorded and its unused stock was returned to the original batches.', 'success');
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    error_log('Walk-in cancellation failed: ' . $e->getMessage());
+    flash('global', $e instanceof RuntimeException ? $e->getMessage() : 'Could not cancel this order. No changes were saved; refresh and try again.', 'error');
+  }
+  redirect(APP_URL . '/cashier/orders.php');
+}
 
 // ── Redirect legacy receipt calls to shared endpoint ─────────────────
 if (isset($_GET['receipt'])) {
@@ -86,6 +161,7 @@ $dir   = $filterSort === 'oldest' ? 'ASC' : 'DESC';
 
 $stmt = $db->prepare(
   "SELECT o.*, p.payment_method, p.payment_status,
+          EXISTS(SELECT 1 FROM order_cancellation_requests cr WHERE cr.order_id = o.id) AS has_cancellation_record,
           COALESCE(s.full_name, f.full_name, 'Walk-in') AS customer
    FROM orders o
    LEFT JOIN payments p ON o.id = p.order_id
@@ -580,6 +656,20 @@ layoutHeader('Order History');
     transform: scale(1) translateY(0);
   }
 
+  .orders-cancel-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-color);
+    font-size: .88rem;
+    line-height: 1.45;
+  }
+
+  .orders-cancel-confirm input { margin-top: 3px; flex: 0 0 auto; }
+
   .receipt-modal-head {
     padding: var(--space-4) var(--space-5);
     border-bottom: 1px solid var(--border-color);
@@ -788,12 +878,13 @@ layoutHeader('Order History');
           <th>Payment</th>
           <th>Status</th>
           <th>Date</th>
+          <th>Action</th>
         </tr>
       </thead>
       <tbody>
         <?php if (empty($orders)): ?>
           <tr>
-            <td colspan="7">
+            <td colspan="8">
               <div class="empty-state">
                 <i class="fa-solid fa-inbox"></i>
                 <h3><?= $activeFilterCount > 0 ? 'No matching orders' : 'No orders yet' ?></h3>
@@ -819,15 +910,56 @@ layoutHeader('Order History');
               </td>
               <td><span class="badge badge-<?= e($o['status']) ?>"><?= e(ucfirst(str_replace('_', ' ', $o['status']))) ?></span></td>
               <td class="orders-date"><strong><?= date('M j, Y', strtotime($o['created_at'])) ?></strong><time datetime="<?= e(date(DATE_ATOM, strtotime($o['created_at']))) ?>"><?= date('g:i A', strtotime($o['created_at'])) ?></time></td>
+              <td>
+                <?php if (($o['order_type'] ?? '') === ORDER_WALKIN && ($o['status'] ?? '') === STATUS_CLAIMED && ($o['walkin_prep_status'] ?? '') === 'preparing' && ($o['payment_status'] ?? '') === PAY_STATUS_PAID && !(bool) $o['has_cancellation_record']): ?>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); openWalkinCancel(<?= (int) $o['id'] ?>, '<?= e($o['order_number']) ?>', '<?= e((string) ($o['payment_method'] ?? '')) ?>')" aria-label="Cancel and refund order <?= e($o['order_number']) ?>"><i class="fa-solid fa-rotate-left"></i> Cancel/refund</button>
+                <?php else: ?><span class="text-muted">—</span><?php endif; ?>
+              </td>
             </tr>
         <?php endforeach;
         endif; ?>
         <?php if (!empty($orders)): ?><tr id="orders-search-empty" class="orders-empty-search" hidden>
-            <td colspan="7"><i class="fa-solid fa-magnifying-glass" style="display:block;font-size:1.2rem;margin-bottom:8px"></i>No orders match your search.</td>
+            <td colspan="8"><i class="fa-solid fa-magnifying-glass" style="display:block;font-size:1.2rem;margin-bottom:8px"></i>No orders match your search.</td>
           </tr><?php endif; ?>
       </tbody>
     </table>
   </div>
+</div>
+
+<div class="orders-filter-overlay" id="walkin-cancel-overlay" hidden>
+  <section class="orders-filter-modal" role="dialog" aria-modal="true" aria-labelledby="walkin-cancel-title">
+    <div class="orders-filter-modal-head">
+      <div>
+        <div class="orders-filter-modal-title" id="walkin-cancel-title"><i class="fa-solid fa-rotate-left"></i> Cancel and refund walk-in order</div>
+        <div class="orders-filter-modal-sub">Order <strong id="walkin-cancel-number"></strong></div>
+      </div>
+      <button type="button" class="orders-filter-close" onclick="closeWalkinCancel()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form method="POST" id="walkin-cancel-form" class="orders-filter-form">
+      <?= csrfField() ?>
+      <input type="hidden" name="cancel_walkin_order" value="1">
+      <input type="hidden" name="order_id" id="walkin-cancel-id" value="">
+      <div class="orders-filter-grid">
+        <div class="orders-filter-field">
+          <label for="walkin-cancel-reason">Reason for cancellation</label>
+          <textarea class="form-control" name="cancel_reason" id="walkin-cancel-reason" maxlength="500" required rows="3" placeholder="For example: customer changed their order"></textarea>
+        </div>
+        <div class="orders-filter-field" id="walkin-refund-reference-wrap">
+          <label for="walkin-refund-reference">Refund transaction reference</label>
+          <input class="form-control" type="text" name="refund_reference" id="walkin-refund-reference" maxlength="100" placeholder="Enter the completed refund reference">
+        </div>
+        <label class="orders-cancel-confirm"><input type="checkbox" name="stock_unused" value="1" required> I confirm preparation has not started and the deducted ingredients are unused and safe to return to stock.</label>
+        <label class="orders-cancel-confirm"><input type="checkbox" name="refund_issued" value="1" required> I have already returned the payment to the customer using the recorded payment method.</label>
+      </div>
+      <div class="orders-filter-modal-foot">
+        <span class="orders-filter-modal-sub">This removes the order from sales and records a one-time stock reversal.</span>
+        <div class="orders-filter-modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeWalkinCancel()">Keep order</button>
+          <button type="submit" class="btn btn-primary" id="walkin-cancel-submit"><i class="fa-solid fa-check"></i> Record cancellation</button>
+        </div>
+      </div>
+    </form>
+  </section>
 </div>
 
 <!-- ── Receipt Modal ──────────────────────────────────── -->
@@ -859,6 +991,35 @@ layoutHeader('Order History');
 <script>
   const RECEIPT_URL = '<?= APP_URL ?>/receipt_view.php?order_id=';
   const THERMAL_URL = '<?= APP_URL ?>/cashier/thermal_receipt.php?order_id=';
+
+  function openWalkinCancel(id, orderNumber, paymentMethod) {
+    const overlay = document.getElementById('walkin-cancel-overlay');
+    document.getElementById('walkin-cancel-id').value = id;
+    document.getElementById('walkin-cancel-number').textContent = orderNumber;
+    const cash = (paymentMethod || '').toLowerCase() === 'cash';
+    const ref = document.getElementById('walkin-refund-reference');
+    document.getElementById('walkin-refund-reference-wrap').hidden = cash;
+    ref.required = !cash;
+    overlay.hidden = false;
+    overlay.classList.add('open');
+    document.getElementById('walkin-cancel-reason').focus();
+  }
+
+  function closeWalkinCancel() {
+    const overlay = document.getElementById('walkin-cancel-overlay');
+    overlay.classList.remove('open');
+    overlay.hidden = true;
+  }
+
+  document.getElementById('walkin-cancel-form').addEventListener('submit', function (event) {
+    if (!window.confirm('Confirm the customer has received the refund and the order ingredients are unused? This will cancel the order and return its stock.')) {
+      event.preventDefault();
+      return;
+    }
+    const submit = document.getElementById('walkin-cancel-submit');
+    submit.disabled = true;
+    submit.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Recording…';
+  });
   let currentOrderId = null;
 
   // ── Open receipt modal ─────────────────────────────────────────────

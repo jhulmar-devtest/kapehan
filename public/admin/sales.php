@@ -186,6 +186,55 @@ foreach ($salesRaw as $r) $salesByDate[$r['d']] = (float) $r['t'];
 $chartLabels = array_map(fn($d) => date('D', strtotime($d)), array_keys($salesByDate));
 $chartData   = array_values($salesByDate);
 
+// ── Sales activity by weekday (last 28 calendar days) ──────
+// Compare like weekdays using average daily sales, including dates with no
+// recorded orders in the denominator. A zero-order date is not assumed to
+// mean the shop was closed; the page calls these "days with orders" instead.
+$comparisonStart = date('Y-m-d 00:00:00', strtotime('-27 days'));
+$comparisonEnd = date('Y-m-d 00:00:00', strtotime('+1 day'));
+$weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+$weekdayOccurrences = array_fill(0, 7, 0);
+for ($dayOffset = 0; $dayOffset < 28; $dayOffset++) {
+  $weekdayIndex = (int) date('w', strtotime("+{$dayOffset} days", strtotime(substr($comparisonStart, 0, 10))));
+  $weekdayOccurrences[$weekdayIndex]++;
+}
+$weekdaySales = array_fill(0, 7, 0.0);
+$weekdayOrders = array_fill(0, 7, 0);
+$stmt = $db->prepare(
+  "SELECT DAYOFWEEK(created_at) - 1 AS weekday_index,
+          COALESCE(SUM(total_amount),0) AS total,
+          COUNT(*) AS order_count
+   FROM orders
+   WHERE created_at >= ? AND created_at < ? AND status != 'cancelled'
+   GROUP BY weekday_index"
+);
+$stmt->execute([$comparisonStart, $comparisonEnd]);
+foreach ($stmt->fetchAll() as $weekdayRow) {
+  $weekdayIndex = (int) $weekdayRow['weekday_index'];
+  $weekdaySales[$weekdayIndex] = (float) $weekdayRow['total'];
+  $weekdayOrders[$weekdayIndex] = (int) $weekdayRow['order_count'];
+}
+$weekdayAverages = [];
+foreach ($weekdayNames as $weekdayIndex => $weekdayName) {
+  $occurrences = max(1, $weekdayOccurrences[$weekdayIndex]);
+  $weekdayAverages[] = [
+    'name' => $weekdayName,
+    'sales' => $weekdaySales[$weekdayIndex] / $occurrences,
+    'orders' => $weekdayOrders[$weekdayIndex] / $occurrences,
+  ];
+}
+$weekdayRanking = $weekdayAverages;
+usort($weekdayRanking, static fn($a, $b) => $b['sales'] <=> $a['sales']);
+$busiestWeekday = $weekdayRanking[0] ?? null;
+$slowestWeekday = $weekdayRanking ? $weekdayRanking[count($weekdayRanking) - 1] : null;
+$maxWeekdaySales = $weekdayAverages ? max(array_column($weekdayAverages, 'sales')) : 0.0;
+$daysWithOrders = (int) $db->query(
+  "SELECT COUNT(DISTINCT DATE(created_at)) FROM orders
+   WHERE created_at >= CURDATE() - INTERVAL 27 DAY
+     AND created_at < CURDATE() + INTERVAL 1 DAY
+     AND status != 'cancelled'"
+)->fetchColumn();
+
 // ── Latest transactions (5-10, per item 13) ─────────────────
 $txLimit = 10;
 $stmt = $db->prepare(
@@ -224,7 +273,71 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 14px;
+  }
+
+  .sales-page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+
+  .sales-page-title {
+    margin: 0;
+    color: var(--text-color);
+    font-size: 1.4rem;
+    font-weight: 800;
+    letter-spacing: -.02em;
+  }
+
+  .sales-page-subtitle {
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-size: .82rem;
+    line-height: 1.45;
+  }
+
+  .sales-page-header .sales-refresh-note {
+    flex: 0 0 auto;
+    margin: 3px 0 0;
+  }
+
+  .sales-section-label {
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: .78rem;
+    font-weight: 750;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+
+  .sales-zero-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: -8px 0 22px;
+    padding: 12px 14px;
+    border: 1px solid var(--accent-color);
+    border-radius: var(--radius-md);
+    background: var(--accent-subtle);
+    color: var(--text-secondary);
+    font-size: .8rem;
+    line-height: 1.5;
+  }
+
+  .sales-zero-note > i {
+    margin-top: 2px;
+    color: var(--accent-dark);
+  }
+
+  .sales-zero-note a {
+    color: var(--primary-color);
+    font-weight: 750;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   /* ── Period Sales Report + Best Sellers (item 1 & 2) ── */
@@ -235,6 +348,52 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     flex-wrap: wrap;
     gap: var(--space-3);
     margin-bottom: 16px;
+  }
+
+  .period-navigator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 38px;
+    margin-top: 5px;
+  }
+
+  .period-step {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-color);
+    color: var(--text-secondary);
+  }
+
+  .period-step:hover:not([aria-disabled="true"]) {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+  }
+
+  .period-step[aria-disabled="true"] {
+    opacity: .42;
+    pointer-events: none;
+  }
+
+  .period-label {
+    min-width: 0;
+    color: var(--text-color);
+    font-size: .83rem;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .period-current-link {
+    margin-left: 5px;
+    color: var(--primary-color);
+    font-size: .76rem;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .report-title {
@@ -351,19 +510,296 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
   .sales-refresh-note i {
     color: var(--status-ready);
   }
+
+  .sales-activity-card {
+    margin: 0 0 24px;
+    padding: 18px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--surface-color);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .sales-activity-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+
+  .sales-activity-title {
+    color: var(--text-color);
+    font-size: 1rem;
+    font-weight: 750;
+  }
+
+  .sales-activity-period {
+    flex: 0 0 auto;
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+    font-size: .7rem;
+    font-weight: 750;
+  }
+
+  .sales-activity-description {
+    max-width: 74ch;
+    margin: 0 0 12px;
+    color: var(--text-muted);
+    font-size: .77rem;
+    line-height: 1.45;
+  }
+
+  .sales-activity-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-bottom: 14px;
+    color: var(--text-secondary);
+    font-size: .78rem;
+  }
+
+  .sales-activity-summary strong {
+    color: var(--text-color);
+  }
+
+  .weekday-chart-scroll {
+    overflow-x: auto;
+    padding: 0 0 7px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .weekday-scroll-hint {
+    display: none;
+    margin: -2px 0 8px;
+    color: var(--text-muted);
+    font-size: .7rem;
+  }
+
+  .weekday-chart {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(64px, 1fr));
+    gap: 8px;
+    min-width: 500px;
+    align-items: end;
+  }
+
+  .weekday-column {
+    display: grid;
+    grid-template-rows: auto 112px auto auto;
+    gap: 5px;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .weekday-sales {
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: .68rem;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .weekday-track {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    overflow: hidden;
+    padding: 5px 10px 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 8px 8px 0 0;
+    background: linear-gradient(to top, var(--surface-raised), transparent 75%);
+  }
+
+  .weekday-bar {
+    width: min(100%, 34px);
+    min-height: 0;
+    border-radius: 7px 7px 0 0;
+    background: linear-gradient(180deg, var(--primary-color), var(--primary-dark));
+    transition: height .2s ease;
+  }
+
+  .weekday-bar.peak {
+    background: linear-gradient(180deg, var(--accent-color), var(--primary-color));
+  }
+
+  .weekday-name {
+    color: var(--text-color);
+    font-size: .75rem;
+    font-weight: 750;
+  }
+
+  .weekday-orders {
+    color: var(--text-muted);
+    font-size: .65rem;
+    white-space: nowrap;
+  }
+
+  .transactions-mobile {
+    display: none;
+  }
+
+  .sales-chart-wrap {
+    position: relative;
+    height: 260px;
+  }
+
+  .sales-chart-wrap.compact {
+    height: 220px;
+  }
+
+  .sales-chart-note {
+    margin: 0 0 10px;
+    color: var(--text-muted);
+    font-size: .78rem;
+    line-height: 1.45;
+  }
+
+  @media (max-width: 640px) {
+    .sales-page-header {
+      display: block;
+      margin-bottom: 16px;
+    }
+
+    .sales-page-title {
+      font-size: 1.22rem;
+    }
+
+    .sales-refresh-note {
+      margin: 8px 0 0;
+    }
+
+    .chart-card {
+      padding: 15px;
+    }
+
+    .sales-activity-card {
+      padding: 14px;
+    }
+
+    .sales-activity-summary {
+      display: grid;
+      gap: 5px;
+    }
+
+    .weekday-scroll-hint {
+      display: block;
+    }
+
+    .report-head {
+      align-items: stretch;
+    }
+
+    .period-navigator {
+      flex-wrap: wrap;
+    }
+
+    .period-label {
+      text-align: left;
+    }
+
+    .report-head .tab-bar {
+      width: 100%;
+    }
+
+    .report-head .tab-btn {
+      flex: 1 0 auto;
+      justify-content: center;
+      min-height: 38px;
+    }
+
+    .sales-chart-wrap {
+      height: 230px;
+    }
+
+    .sales-chart-wrap.compact {
+      height: 210px;
+    }
+
+    .tx-card {
+      padding: 14px;
+    }
+
+    .tx-card-head {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+
+    .transactions-desktop {
+      display: none;
+    }
+
+    .transactions-mobile {
+      display: grid;
+      gap: 10px;
+    }
+
+    .transaction-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 9px 12px;
+      padding: 13px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--surface-raised);
+    }
+
+    .transaction-number {
+      min-width: 0;
+      color: var(--text-color);
+      font-size: .8rem;
+      font-weight: 750;
+      overflow-wrap: anywhere;
+    }
+
+    .transaction-total {
+      color: var(--primary-color);
+      font-size: .85rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .transaction-customer,
+    .transaction-meta {
+      grid-column: 1 / -1;
+      min-width: 0;
+      color: var(--text-secondary);
+      font-size: .76rem;
+      overflow-wrap: anywhere;
+    }
+
+    .transaction-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      color: var(--text-muted);
+    }
+  }
 </style>
 
-<div class="sales-refresh-note">
-  <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
-  <span>Updated <?= date('g:i:s A') ?> · refreshes every 30 seconds while this tab is open</span>
+<div class="sales-page-header">
+  <div>
+    <h1 class="sales-page-title">Sales overview</h1>
+    <p class="sales-page-subtitle">Track today’s performance, spot busy weekdays, and see which products are selling.</p>
+  </div>
+  <div class="sales-refresh-note" role="status">
+    <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
+    <span>Updated <?= date('g:i:s A') ?> · refreshes every 30 seconds</span>
+  </div>
 </div>
 
+<h2 class="sales-section-label">Today at a glance</h2>
 <div class="stats-grid">
   <div class="stat-card stat-red">
     <div class="stat-icon red"><i class="fa-solid fa-peso-sign"></i></div>
     <div class="stat-content">
       <div class="stat-label">Today's Sales</div>
       <div class="stat-value"><?= peso($todaySales) ?></div>
+      <div class="stat-sub">Non-cancelled orders placed today</div>
     </div>
   </div>
   <div class="stat-card stat-brown">
@@ -371,6 +807,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     <div class="stat-content">
       <div class="stat-label">Today's Orders</div>
       <div class="stat-value"><?= $todayCount ?></div>
+      <div class="stat-sub">Order count for today</div>
     </div>
   </div>
   <div class="stat-card <?= $activePreorders > 0 ? 'stat-gold' : '' ?>">
@@ -378,6 +815,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     <div class="stat-content">
       <div class="stat-label">Active Pre-orders</div>
       <div class="stat-value"><?= $activePreorders ?></div>
+      <div class="stat-sub">Pending, preparing, or ready</div>
     </div>
   </div>
   <div class="stat-card <?= $pendingRefunds > 0 ? 'stat-red' : '' ?>">
@@ -390,31 +828,70 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
   </div>
 </div>
 
+<?php if ($todayCount === 0): ?>
+  <div class="sales-zero-note" role="status">
+    <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+    <span><strong>No orders have been recorded today yet.</strong> Check that the shop is open, then compare today with the weekday pattern below. <a href="<?= APP_URL ?>/admin/orders.php">Review order records</a>.</span>
+  </div>
+<?php endif; ?>
+
+<section class="sales-activity-card" aria-labelledby="salesActivityTitle">
+  <div class="sales-activity-head">
+    <div>
+      <h2 class="sales-activity-title" id="salesActivityTitle">Sales activity by weekday</h2>
+      <p class="sales-page-subtitle">Average sales per calendar day over the last 28 days</p>
+    </div>
+    <span class="sales-activity-period">Last 28 days</span>
+  </div>
+  <p class="sales-activity-description">Use this pattern to plan prep and staffing for busier days, or review slower days for possible changes. Dates without recorded orders count as ₱0; they may be closed days, which this page cannot identify.</p>
+  <div class="sales-activity-summary">
+    <?php if ($busiestWeekday && $daysWithOrders > 0): ?>
+      <span><strong>Busiest:</strong> <?= e($busiestWeekday['name']) ?> · <?= peso($busiestWeekday['sales']) ?>/day</span>
+      <span><strong>Slowest:</strong> <?= e($slowestWeekday['name']) ?> · <?= peso($slowestWeekday['sales']) ?>/day</span>
+    <?php else: ?>
+      <span><strong>No sales recorded</strong> in the last 28 days.</span>
+    <?php endif; ?>
+    <span><strong>Days with orders:</strong> <?= $daysWithOrders ?> of 28</span>
+  </div>
+  <div class="weekday-scroll-hint" aria-hidden="true">Swipe to view all weekdays <i class="fa-solid fa-arrow-right"></i></div>
+  <div class="weekday-chart-scroll" tabindex="0" role="region" aria-label="Scroll to view all weekdays">
+    <div class="weekday-chart">
+      <?php foreach ($weekdayAverages as $weekdayIndex => $weekday):
+        $barHeight = $maxWeekdaySales > 0 ? round(($weekday['sales'] / $maxWeekdaySales) * 100, 1) : 0;
+      ?>
+        <div class="weekday-column" role="group" aria-label="<?= e($weekday['name']) ?> average sales <?= e(peso($weekday['sales'])) ?> per day, <?= number_format($weekday['orders'], 1) ?> orders per day">
+          <span class="weekday-sales"><?= peso($weekday['sales']) ?></span>
+          <div class="weekday-track" aria-hidden="true"><div class="weekday-bar<?= $busiestWeekday && $weekday['name'] === $busiestWeekday['name'] && $daysWithOrders > 0 ? ' peak' : '' ?>" style="height:<?= $barHeight ?>%"></div></div>
+          <span class="weekday-name"><?= e(substr($weekday['name'], 0, 3)) ?></span>
+          <span class="weekday-orders"><?= number_format($weekday['orders'], 1) ?> orders/day</span>
+        </div>
+      <?php endforeach; ?>
+    </div>
+  </div>
+</section>
+
+<h2 class="sales-section-label">Explore sales</h2>
 <div class="report-head">
   <div>
     <div class="report-title">Sales Report</div>
-    <div class="report-sub" style="display:flex;align-items:center;gap:8px">
-      <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 8px"
-        onclick="location.href='?period=<?= $period ?>&offset=<?= $offset + 1 ?>'"
-        <?= $offset >= $maxOffset ? 'disabled' : '' ?> title="Previous <?= $period ?>">
-        <i class="fa-solid fa-chevron-left"></i>
-      </button>
-      <span><?= e($periodLabel) ?></span>
-      <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 8px"
-        onclick="location.href='?period=<?= $period ?>&offset=<?= $offset - 1 ?>'"
-        <?= $offset <= 0 ? 'disabled' : '' ?> title="Next <?= $period ?>">
-        <i class="fa-solid fa-chevron-right"></i>
-      </button>
+    <div class="period-navigator" aria-label="Choose report date range">
+      <a class="period-step" href="?period=<?= e($period) ?>&amp;offset=<?= $offset + 1 ?>" aria-label="Previous <?= e($period) ?>" aria-disabled="<?= $offset >= $maxOffset ? 'true' : 'false' ?>" <?= $offset >= $maxOffset ? 'tabindex="-1"' : '' ?>>
+        <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+      </a>
+      <span class="period-label"><?= e($periodLabel) ?></span>
+      <a class="period-step" href="?period=<?= e($period) ?>&amp;offset=<?= max(0, $offset - 1) ?>" aria-label="Next <?= e($period) ?>" aria-disabled="<?= $offset <= 0 ? 'true' : 'false' ?>" <?= $offset <= 0 ? 'tabindex="-1"' : '' ?>>
+        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+      </a>
       <?php if ($offset > 0): ?>
-        <a href="?period=<?= $period ?>" style="font-size:0.74rem;color:var(--primary-color);font-weight:600">Jump to current</a>
+        <a href="?period=<?= e($period) ?>" class="period-current-link" aria-label="Return to the current period">Current period</a>
       <?php endif; ?>
     </div>
   </div>
-  <div class="tab-bar">
+  <nav class="tab-bar" aria-label="Sales report period">
     <?php foreach (['daily' => 'Daily', 'weekly' => 'Weekly', 'monthly' => 'Monthly', 'quarterly' => 'Quarterly', 'yearly' => 'Yearly'] as $p => $l): ?>
-      <a href="?period=<?= $p ?>" class="tab-btn <?= $period === $p ? 'active' : '' ?>"><?= $l ?></a>
+      <a href="?period=<?= $p ?>" class="tab-btn <?= $period === $p ? 'active' : '' ?>" <?= $period === $p ? 'aria-current="page"' : '' ?>><?= $l ?></a>
     <?php endforeach; ?>
-  </div>
+  </nav>
 </div>
 
 <div class="report-grid">
@@ -433,7 +910,8 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
         <div class="mini-stat-value"><?= peso($periodAvg) ?></div>
       </div>
     </div>
-    <canvas id="reportChart" height="110"></canvas>
+    <div class="sales-chart-note">Bars show sales by <?= e($period === 'daily' ? 'hour' : ($period === 'weekly' || $period === 'monthly' ? 'day' : 'month')) ?> for <?= e($periodLabel) ?>. Cancelled orders are excluded.</div>
+    <div class="sales-chart-wrap"><canvas id="reportChart" aria-label="Sales by <?= e($period === 'daily' ? 'hour' : ($period === 'weekly' || $period === 'monthly' ? 'day' : 'month')) ?> for <?= e($periodLabel) ?>" role="img"></canvas></div>
   </div>
 
   <div class="chart-card" style="margin-bottom:0">
@@ -456,18 +934,22 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
 </div>
 
 <div class="chart-card">
-  <div style="font-weight:700;margin-bottom:12px">Last 7 Days</div>
-  <canvas id="revenueChart" height="80"></canvas>
+  <div style="font-weight:700;margin-bottom:4px">Sales over the last 7 days</div>
+  <div class="sales-chart-note">Daily sales totals help you spot recent changes. Days without recorded orders appear as ₱0.</div>
+  <div class="sales-chart-wrap compact"><canvas id="revenueChart" aria-label="Sales totals for the last seven days" role="img"></canvas></div>
 </div>
 
 <div class="tx-card">
   <div class="tx-card-head">
-    <div style="font-weight:700">Latest Transactions</div>
+    <div>
+      <div style="font-weight:700">Latest Transactions</div>
+      <div class="report-sub">The 10 most recent orders</div>
+    </div>
     <a href="<?= APP_URL ?>/admin/orders.php" class="btn btn-outline btn-sm">
       <i class="fa-solid fa-list-check"></i> View All Orders
     </a>
   </div>
-  <div style="overflow-x:auto">
+  <div class="transactions-desktop" style="overflow-x:auto">
     <table class="data-table">
       <thead>
         <tr>
@@ -500,6 +982,25 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
       </tbody>
     </table>
   </div>
+  <div class="transactions-mobile">
+    <?php if (empty($recentOrders)): ?>
+      <div class="transaction-card" style="display:block;text-align:center;color:var(--text-muted)">No transactions yet.</div>
+    <?php else: foreach ($recentOrders as $o): ?>
+      <article class="transaction-card">
+        <div class="transaction-number"><code><?= e($o['order_number']) ?></code></div>
+        <div class="transaction-total"><?= peso($o['total_amount']) ?></div>
+        <div class="transaction-customer"><?= e($o['customer']) ?></div>
+        <div class="transaction-meta">
+          <span><?= e(ucfirst(str_replace('-', ' ', $o['order_type']))) ?></span>
+          <span aria-hidden="true">·</span>
+          <span><?= e($o['payment_method'] ?? '—') ?></span>
+          <span class="badge badge-<?= e($o['status']) ?>"><?= e(ucfirst($o['status'])) ?></span>
+          <time datetime="<?= e(date(DATE_ATOM, strtotime($o['created_at']))) ?>"><?= e(date('M j, g:i A', strtotime($o['created_at']))) ?></time>
+        </div>
+      </article>
+    <?php endforeach;
+    endif; ?>
+  </div>
 </div>
 
 <script>
@@ -525,14 +1026,38 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     options: {
       plugins: {
         legend: {
-          display: false
+          display: true,
+          position: 'top',
+          align: 'end'
+        },
+        tooltip: {
+          callbacks: {
+            label: context => ` ${new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(context.parsed.y)}`
+          }
         }
       },
       scales: {
+        x: {
+          title: {
+            display: true,
+            text: <?= json_encode($period === 'daily' ? 'Hour of day' : ($period === 'weekly' || $period === 'monthly' ? 'Day' : 'Month')) ?>
+          }
+        },
         y: {
-          beginAtZero: true
+          beginAtZero: true,
+          title: {
+            display: true,
+            text: 'Sales (PHP)'
+          },
+          ticks: {
+            callback: value => new Intl.NumberFormat('en-PH', {
+              notation: 'compact',
+              maximumFractionDigits: 1
+            }).format(value)
+          }
         }
       },
+      maintainAspectRatio: false,
     },
   });
 
@@ -541,7 +1066,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     data: {
       labels: <?= json_encode($chartLabels) ?>,
       datasets: [{
-        label: 'Revenue',
+        label: 'Sales',
         data: <?= json_encode($chartData) ?>,
         borderColor: brand,
         backgroundColor: brandSubtle,
@@ -552,14 +1077,38 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     options: {
       plugins: {
         legend: {
-          display: false
+          display: true,
+          position: 'top',
+          align: 'end'
+        },
+        tooltip: {
+          callbacks: {
+            label: context => ` ${new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(context.parsed.y)}`
+          }
         }
       },
       scales: {
+        x: {
+          title: {
+            display: true,
+            text: 'Day'
+          }
+        },
         y: {
-          beginAtZero: true
+          beginAtZero: true,
+          title: {
+            display: true,
+            text: 'Sales (PHP)'
+          },
+          ticks: {
+            callback: value => new Intl.NumberFormat('en-PH', {
+              notation: 'compact',
+              maximumFractionDigits: 1
+            }).format(value)
+          }
         }
       },
+      maintainAspectRatio: false,
     },
   });
 </script>

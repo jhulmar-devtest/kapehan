@@ -98,6 +98,58 @@ if (array_key_exists('setup_addons_submitted', $old)) {
 
 $hasSizes = (bool) $field('has_sizes', $product['has_sizes'] ?? 0);
 $hasSugar = (bool) $field('has_sugar', $product['has_sugar'] ?? 0);
+$sweetnessDefinitions = inventorySweetnessDefinitions();
+$sweetnessEnabled = [];
+$sweetenerState = [];
+if (array_key_exists('sweetness_setup_submitted', $old)) {
+  $rawEnabled = is_array($old['setup_sweetness_enabled'] ?? null) ? $old['setup_sweetness_enabled'] : [];
+  foreach ($rawEnabled as $percent) if (is_scalar($percent) && isset($sweetnessDefinitions[(int) $percent])) $sweetnessEnabled[] = (int) $percent;
+  $rawRows = is_array($old['setup_sweetener_rows'] ?? null) ? $old['setup_sweetener_rows'] : [];
+  foreach ($rawRows as $row) {
+    if (!is_array($row)) continue;
+    $amounts = is_array($row['amounts'] ?? null) ? $row['amounts'] : [];
+    $cleanAmounts = [];
+    foreach ($sweetnessDefinitions as $percent => $_definition) $cleanAmounts[(string) $percent] = is_scalar($amounts[(string) $percent] ?? null) ? (string) $amounts[(string) $percent] : '';
+    $sweetenerState[] = [
+      'item_id' => (int) ($row['item_id'] ?? 0),
+      'unit' => is_scalar($row['unit'] ?? null) ? (string) $row['unit'] : '',
+      'dispense_label' => is_scalar($row['dispense_label'] ?? null) ? (string) $row['dispense_label'] : '',
+      'quantity_per_dispense' => is_scalar($row['quantity_per_dispense'] ?? null) ? (string) $row['quantity_per_dispense'] : '',
+      'amounts' => $cleanAmounts,
+    ];
+  }
+} elseif ($productId > 0) {
+  $sweetnessStmt = $db->prepare(
+    'SELECT l.sweetness_percent,l.is_enabled,r.inventory_item_id,r.recipe_unit,r.dispense_label,r.quantity_per_dispense,r.quantity_per_drink
+       FROM product_sweetness_levels l
+       LEFT JOIN product_sweetness_recipes r ON r.sweetness_level_id=l.id
+      WHERE l.product_id=? AND l.size_label=\'\'
+      ORDER BY l.sort_order,l.sweetness_percent'
+  );
+  $sweetnessStmt->execute([$productId]);
+  $sweetenerByItem = [];
+  foreach ($sweetnessStmt->fetchAll(PDO::FETCH_ASSOC) as $sweetnessRow) {
+    $percent = (int) $sweetnessRow['sweetness_percent'];
+    if (!empty($sweetnessRow['is_enabled'])) $sweetnessEnabled[] = $percent;
+    $itemId = (int) ($sweetnessRow['inventory_item_id'] ?? 0);
+    if ($itemId < 1) continue;
+    $sweetenerByItem[$itemId] ??= [
+      'item_id' => $itemId,
+      'unit' => (string) ($sweetnessRow['recipe_unit'] ?? ''),
+      'dispense_label' => (string) ($sweetnessRow['dispense_label'] ?? ''),
+      'quantity_per_dispense' => $sweetnessRow['quantity_per_dispense'] === null ? '' : (string) $sweetnessRow['quantity_per_dispense'],
+      'amounts' => [],
+    ];
+    $sweetenerByItem[$itemId]['amounts'][(string) $percent] = (string) $sweetnessRow['quantity_per_drink'];
+  }
+  foreach ($sweetenerByItem as &$sweetener) {
+    foreach ($sweetnessDefinitions as $percent => $_definition) $sweetener['amounts'][(string) $percent] ??= '';
+  }
+  unset($sweetener);
+  $sweetenerState = array_values($sweetenerByItem);
+}
+if (!$sweetenerState) $sweetenerState[] = ['item_id' => 0, 'unit' => '', 'dispense_label' => '', 'quantity_per_dispense' => '', 'amounts' => []];
+$sweetnessEnabled = array_values(array_unique($sweetnessEnabled));
 $hasAvailabilityPost = array_key_exists('integrated_setup', $old);
 $isAvailable = $hasAvailabilityPost ? !empty($old['is_available']) : (bool) ($product['is_available'] ?? 1);
 $isSignature = (bool) $field('is_signature', $product['is_signature'] ?? 0);
@@ -243,6 +295,7 @@ layoutHeader('Menu');
     line-height: 1.5;
   }
 
+
   .setup-help {
     margin: 0 0 14px;
   }
@@ -296,6 +349,47 @@ layoutHeader('Menu');
     border-radius: 12px;
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .sweetness-inline-setup {
+    margin-top: 16px;
+    padding: 18px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--surface-raised);
+  }
+  .sweetness-inline-setup[hidden] { display:none; }
+  .sweetness-inline-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:14px; }
+  .sweetness-inline-heading h3 { margin:0; font-size:.98rem; }
+  .sweetness-inline-heading p { max-width:720px; margin:5px 0 0; color:var(--text-muted); font-size:.78rem; line-height:1.5; }
+  .sweetness-inline-note { display:flex; align-items:flex-start; gap:9px; margin-bottom:14px; padding:10px 12px; border-radius:10px; background:var(--primary-subtle); color:var(--primary-color); font-size:.76rem; line-height:1.45; }
+  .sweetness-inline-note i { margin-top:2px; flex:0 0 auto; }
+  .sweetness-level-options { display:grid; grid-template-columns:repeat(6,minmax(100px,1fr)); gap:8px; margin:12px 0 16px; }
+  .sweetness-level-choice { display:flex; align-items:flex-start; gap:8px; min-width:0; padding:10px; border:1px solid var(--border-color); border-radius:10px; background:var(--surface-color); cursor:pointer; }
+  .sweetness-level-choice input { margin-top:3px; accent-color:var(--primary-color); }
+  .sweetness-level-choice span { display:grid; gap:2px; }
+  .sweetness-level-choice strong { font-size:.73rem; }
+  .sweetness-level-choice small { color:var(--text-muted); font-size:.68rem; }
+  .sweetener-setup-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:9px; }
+  .sweetener-setup-toolbar strong { font-size:.82rem; }
+  .setup-sweetener-table-wrap { overflow:auto; border:1px solid var(--border-color); border-radius:10px; background:var(--surface-color); }
+  .setup-sweetener-table { width:100%; min-width:1420px; border-collapse:collapse; font-size:.76rem; }
+  .setup-sweetener-table th,.setup-sweetener-table td { padding:8px; border-bottom:1px solid var(--border-color); text-align:left; vertical-align:middle; }
+  .setup-sweetener-table th { color:var(--text-muted); background:var(--surface-raised); font-size:.68rem; white-space:nowrap; }
+  .setup-sweetener-table .form-control { min-width:84px; padding:8px; font-size:.76rem; }
+  .setup-sweetener-table .sweetener-stock-select { min-width:200px; }
+  .setup-sweetener-table .sweetener-unit-select { min-width:82px; }
+  .sweetener-measure-control { display:flex; align-items:center; gap:6px; min-width:130px; }
+  .sweetener-measure-control span { color:var(--text-muted); font-size:.7rem; font-weight:700; white-space:nowrap; }
+  .sweetness-setup-footer { display:flex; justify-content:space-between; gap:12px; margin-top:10px; color:var(--text-muted); font-size:.72rem; line-height:1.45; }
+  .sweetness-setup-footer span { max-width:760px; }
+  @media(max-width:900px) { .sweetness-level-options { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @media(max-width:640px) {
+    .sweetness-inline-setup { padding:13px; }
+    .sweetness-inline-heading { display:block; }
+    .sweetness-inline-heading .btn { margin-top:12px; }
+    .sweetness-level-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .sweetener-setup-toolbar,.sweetness-setup-footer { align-items:stretch; flex-direction:column; }
   }
 
   .quick-stock-create {
@@ -546,10 +640,38 @@ layoutHeader('Menu');
           <div>
             <label class="setup-choice"><input type="checkbox" name="is_available" value="1" <?= $isAvailable ? 'checked' : '' ?>><span><strong>Available for ordering</strong><small>Turn this off to pause the product in customer and cashier ordering screens. The product and its recipe remain saved.</small></span></label>
             <label class="setup-choice"><input type="checkbox" name="has_sizes" id="f-has-sizes" value="1" <?= $hasSizes ? 'checked' : '' ?>><span><strong>Offer drink sizes</strong><small>Customers can choose among your active drink sizes. Stock units such as ml, g, or pcs are configured in the recipe.</small></span></label>
-            <label class="setup-choice"><input type="checkbox" name="has_sugar" value="1" <?= $hasSugar ? 'checked' : '' ?>><span><strong>Allow sugar-level choices</strong><small>Customers can choose full, less, half, or no sugar.</small></span></label>
+            <label class="setup-choice"><input type="checkbox" name="has_sugar" id="f-has-sugar" value="1" aria-controls="sweetness-setup-panel" <?= $hasSugar ? 'checked' : '' ?>><span><strong>Allow sweetness options</strong><small>When selected, configure the sweetener ingredients and quantities for this product below.</small></span></label>
           </div>
           <div class="setup-size-note"><strong>Active drink sizes:</strong> <?= $sizeOptions ? e(implode(', ', array_column($sizeOptions, 'label'))) : 'none configured' ?><br><a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/ordering.php?tab=sizes">Manage drink sizes and price adjustments</a></div>
         </div>
+        <section class="sweetness-inline-setup" id="sweetness-setup-panel" aria-labelledby="sweetness-setup-heading" <?= $hasSugar ? '' : 'hidden' ?>>
+          <div class="sweetness-inline-heading">
+            <div><h3 id="sweetness-setup-heading"><i class="fa-solid fa-cubes-stacked" aria-hidden="true"></i> Configure sweetness for this product</h3><p>Choose customer options and enter the sweetener amount for one drink. You can add more than one inventory sweetener.</p></div>
+            <button type="button" class="btn btn-outline btn-sm" id="setup-add-sweetener"><i class="fa-solid fa-plus"></i> Add sweetener</button>
+          </div>
+            <div class="sweetness-inline-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Set the default recipe here. For drinks with different sweetness quantities by size, save the product first, then add size-specific overrides in <strong>Product Recipes</strong>. Inventory deductions continue using the exact recipe unit.</span></div>
+          <?php if (!$inventoryItems): ?><div class="alert alert-warning"><i class="fa-solid fa-circle-exclamation"></i><div>Add a sweetener as an inventory item before enabling sweetness options. <a class="setup-inline-link" href="<?= e(APP_URL) ?>/admin/inventory.php">Open Inventory</a>.</div></div><?php endif; ?>
+          <input type="hidden" name="sweetness_setup_submitted" value="1">
+          <div class="sweetness-level-options">
+            <?php foreach ($sweetnessDefinitions as $percent => $definition): ?>
+              <label class="sweetness-level-choice"><input type="checkbox" name="setup_sweetness_enabled[]" value="<?= (int) $percent ?>" <?= in_array((int) $percent, $sweetnessEnabled, true) ? 'checked' : '' ?>><span><strong><?= e($definition['label']) ?></strong><small><?= (int) $percent ?>%</small></span></label>
+            <?php endforeach; ?>
+          </div>
+          <div class="sweetener-setup-toolbar"><strong>Sweetener ingredients</strong><span class="text-muted" style="font-size:.72rem">Recipe quantities are per drink</span></div>
+          <div class="setup-sweetener-table-wrap"><table class="setup-sweetener-table">
+            <thead><tr><th>Inventory sweetener</th><th>Recipe unit</th><th>Serving measure</th><th>Amount in one measure</th><?php foreach ($sweetnessDefinitions as $percent => $definition): ?><th><?= e($definition['label']) ?> · amount per drink</th><?php endforeach; ?><th></th></tr></thead>
+            <tbody id="setup-sweetener-rows"></tbody>
+          </table></div>
+          <div class="sweetness-setup-footer"><span>Example: if one pump is 5 ml, enter <strong>pump</strong> and <strong>5</strong>. If the regular recipe uses 10 ml, customers and staff see 2 pumps; inventory still deducts 10 ml.</span><span>Enter 0 for a level that uses none of that sweetener. Disabled levels can stay blank.</span></div>
+          <template id="setup-sweetener-row-template"><tr>
+            <td><select class="form-control sweetener-stock-select" data-field="item_id"><option value="">Choose inventory sweetener</option></select></td>
+            <td><select class="form-control sweetener-unit-select" data-field="unit"><option value="">Choose item first</option></select></td>
+            <td><input class="form-control" type="text" maxlength="30" placeholder="e.g. pump" data-field="dispense_label" aria-label="Serving measure name"></td>
+            <td><div class="sweetener-measure-control"><input class="form-control" type="number" min="0.001" max="999999999" step="0.001" placeholder="e.g. 5" data-field="quantity_per_dispense" aria-label="Amount in one serving measure"><span data-measure-unit></span></div></td>
+            <?php foreach ($sweetnessDefinitions as $percent => $definition): ?><td><input class="form-control" type="number" min="0" max="999999999" step="0.001" placeholder="0" data-amount="<?= (int) $percent ?>" aria-label="<?= e($definition['label']) ?> amount per drink"></td><?php endforeach; ?>
+            <td><button type="button" class="btn btn-ghost btn-sm remove-setup-sweetener" aria-label="Remove sweetener"><i class="fa-solid fa-trash"></i></button></td>
+          </tr></template>
+        </section>
       </div>
     </section>
 
@@ -632,9 +754,12 @@ layoutHeader('Menu');
   const SIZES = <?= json_encode($sizeOptions, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
   const RECIPE_START = <?= json_encode($recipeState, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
   const ADDON_START = <?= json_encode(array_values($selectedAddonIds), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+  const SWEETNESS_START = <?= json_encode(array_values($sweetenerState), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+  const SWEETNESS_ENABLED_START = <?= json_encode(array_values($sweetnessEnabled), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
   const HAS_SIZES = <?= $hasSizes ? 'true' : 'false' ?>;
   let recipeRows = RECIPE_START;
   let addonSelection = ADDON_START;
+  let sweetnessRows = SWEETNESS_START;
 
   function htmlEscape(value) {
     const node = document.createElement('span');
@@ -793,6 +918,112 @@ layoutHeader('Menu');
     renderRecipeRows();
   });
 
+  const sweetnessToggle = document.getElementById('f-has-sugar');
+  const sweetnessPanel = document.getElementById('sweetness-setup-panel');
+  const sweetnessTbody = document.getElementById('setup-sweetener-rows');
+  const sweetnessTemplate = document.getElementById('setup-sweetener-row-template');
+  function renderSweetnessRows() {
+    if (!sweetnessTbody || !sweetnessTemplate) return;
+    sweetnessTbody.replaceChildren();
+    sweetnessRows.forEach((state, rowIndex) => {
+      const row = sweetnessTemplate.content.firstElementChild.cloneNode(true);
+      const itemSelect = row.querySelector('[data-field="item_id"]');
+      const unitSelect = row.querySelector('[data-field="unit"]');
+      const itemId = String(state.item_id || '');
+      itemSelect.name = `setup_sweetener_rows[${rowIndex}][item_id]`;
+      const itemOptions = [new Option('Choose inventory sweetener', '')];
+      INVENTORY.forEach(item => {
+        const option = new Option(`${item.name} (${item.unit})`, String(item.id));
+        option.dataset.units = JSON.stringify(item.recipe_units || []);
+        itemOptions.push(option);
+      });
+      itemSelect.replaceChildren(...itemOptions);
+      itemSelect.value = itemId;
+      unitSelect.name = `setup_sweetener_rows[${rowIndex}][unit]`;
+      const selectedOption = itemSelect.selectedOptions[0];
+      let units = [];
+      try { units = JSON.parse(selectedOption?.dataset.units || '[]'); } catch (_) {}
+      unitSelect.replaceChildren();
+      if (!units.length) unitSelect.append(new Option('Choose item first', ''));
+      else {
+        const wantedUnit = String(state.unit || '');
+        units.forEach(unit => unitSelect.append(new Option(unit, unit, false, unit.toLowerCase() === wantedUnit.toLowerCase())));
+        if (!units.some(unit => unit.toLowerCase() === wantedUnit.toLowerCase())) unitSelect.value = units[0];
+      }
+      row.querySelector('[data-field="dispense_label"]').name = `setup_sweetener_rows[${rowIndex}][dispense_label]`;
+      row.querySelector('[data-field="dispense_label"]').value = state.dispense_label || '';
+      row.querySelector('[data-field="quantity_per_dispense"]').name = `setup_sweetener_rows[${rowIndex}][quantity_per_dispense]`;
+      row.querySelector('[data-field="quantity_per_dispense"]').value = state.quantity_per_dispense ?? '';
+      row.querySelectorAll('[data-amount]').forEach(input => {
+        const percent = input.dataset.amount;
+        input.name = `setup_sweetener_rows[${rowIndex}][amounts][${percent}]`;
+        input.value = state.amounts?.[percent] ?? '';
+      });
+      row.querySelector('[data-measure-unit]').textContent = unitSelect.value || '';
+      sweetnessTbody.append(row);
+    });
+  }
+  function collectSweetnessRows() {
+    if (!sweetnessTbody) return [];
+    return [...sweetnessTbody.querySelectorAll('tr')].map(row => {
+      const amounts = {};
+      row.querySelectorAll('[data-amount]').forEach(input => { amounts[input.dataset.amount] = input.value; });
+      return {
+        item_id: Number(row.querySelector('[data-field="item_id"]').value || 0),
+        unit: row.querySelector('[data-field="unit"]').value,
+        dispense_label: row.querySelector('[data-field="dispense_label"]').value,
+        quantity_per_dispense: row.querySelector('[data-field="quantity_per_dispense"]').value,
+        amounts,
+      };
+    });
+  }
+  function refreshSweetenerInventoryChoices() {
+    sweetnessTbody?.querySelectorAll('[data-field="item_id"]').forEach(select => {
+      const selected = select.value;
+      const options = [new Option('Choose inventory sweetener', '')];
+      INVENTORY.forEach(item => {
+        const option = new Option(`${item.name} (${item.unit})`, String(item.id));
+        option.dataset.units = JSON.stringify(item.recipe_units || []);
+        options.push(option);
+      });
+      select.replaceChildren(...options);
+      select.value = selected;
+    });
+  }
+  function addSetupSweetenerRow() {
+    sweetnessRows = collectSweetnessRows();
+    sweetnessRows = [...sweetnessRows, {item_id:0,unit:'',dispense_label:'',quantity_per_dispense:'',amounts:{}}];
+    renderSweetnessRows();
+  }
+  document.getElementById('setup-add-sweetener')?.addEventListener('click', addSetupSweetenerRow);
+  sweetnessTbody?.addEventListener('change', event => {
+    const row = event.target.closest('tr');
+    if (!row) return;
+    if (event.target.matches('[data-field="item_id"]')) {
+      const selected = event.target.selectedOptions[0];
+      let units = [];
+      try { units = JSON.parse(selected?.dataset.units || '[]'); } catch (_) {}
+      const unitSelect = row.querySelector('[data-field="unit"]');
+      unitSelect.replaceChildren(...(units.length ? units.map(unit => new Option(unit, unit)) : [new Option('Choose item first', '')]));
+      row.querySelector('[data-measure-unit]').textContent = unitSelect.value || '';
+    } else if (event.target.matches('[data-field="unit"]')) {
+      row.querySelector('[data-measure-unit]').textContent = event.target.value;
+    }
+  });
+  sweetnessTbody?.addEventListener('click', event => {
+    const removeButton = event.target.closest('.remove-setup-sweetener');
+    if (!removeButton) return;
+    const index = [...sweetnessTbody.children].indexOf(removeButton.closest('tr'));
+    sweetnessRows = collectSweetnessRows();
+    sweetnessRows.splice(index, 1);
+    renderSweetnessRows();
+  });
+  sweetnessToggle?.addEventListener('change', () => {
+    sweetnessPanel.hidden = !sweetnessToggle.checked;
+    if (sweetnessToggle.checked && !sweetnessRows.length) addSetupSweetenerRow();
+  });
+  renderSweetnessRows();
+
   function toggleQuickAddonFields() {
     document.getElementById('quick-addon-fields').style.display = document.getElementById('quick-stock-is-addon').checked ? 'grid' : 'none';
   }
@@ -943,6 +1174,7 @@ layoutHeader('Menu');
         recipe_units: compatibleRecipeUnitsForItem({unit: result.item.unit, purchase_unit: purchaseUnit})
       });
       INVENTORY.sort((a, b) => a.name.localeCompare(b.name));
+      refreshSweetenerInventoryChoices();
       recipeRows = collectRecipeRows();
       recipeRows.push({
         itemId: String(result.item.id),

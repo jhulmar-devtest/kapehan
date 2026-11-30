@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['complete_refund'])) {
     $db->beginTransaction();
     $stmt = $db->prepare(
       "SELECT cr.id, cr.order_id, cr.status AS request_status, o.status AS order_status,
+              EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted,
               o.order_number, p.payment_method, p.gateway, p.payment_status, cr.refund_qr_filename
          FROM order_cancellation_requests cr
          JOIN orders o ON o.id = cr.order_id
@@ -32,6 +33,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['complete_refund'])) {
     }
     if ($row['payment_status'] !== PAY_STATUS_PAID) {
       throw new RuntimeException('The payment is not recorded as received, so it cannot be marked refunded.');
+    }
+    if ($row['order_status'] !== STATUS_CANCELLED && !empty($row['inventory_deducted'])) {
+      throw new RuntimeException('This order already had ingredients deducted for preparation. The cancellation workflow cannot cancel it; contact the customer and handle any payment issue separately.');
     }
     $isManualGcash = strtolower((string) $row['payment_method']) === 'gcash'
       && ($row['gateway'] ?? '') !== 'paymongo';

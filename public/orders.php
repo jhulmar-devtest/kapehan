@@ -51,7 +51,7 @@ if (isset($_GET['get_order_items'])) {
   }
 
   $stmt = $db->prepare(
-    "SELECT od.id AS detail_id, od.product_id, od.quantity, od.price_at_time, p.name, p.image_path,
+    "SELECT od.id AS detail_id, od.product_id, od.quantity, od.price_at_time, od.sugar_level, od.sweetness_percent, p.name, p.image_path,
             p.price AS base_price, p.has_sizes, p.has_sugar, p.is_available,
             od.customization_note AS note
      FROM order_details od
@@ -61,12 +61,11 @@ if (isset($_GET['get_order_items'])) {
   $stmt->execute([$oid]);
   $orderItems = $stmt->fetchAll(PDO::FETCH_ASSOC);
   $activeSizes = $db->query('SELECT label, price_adjustment FROM size_options WHERE is_active = 1 ORDER BY sort_order, id')->fetchAll(PDO::FETCH_ASSOC);
-  $sugarOptions = ['Full Sugar', 'Less Sugar', '50% Sugar', 'No Sugar'];
 
   foreach ($orderItems as &$item) {
     $parts = array_values(array_filter(array_map('trim', explode(' · ', (string) ($item['note'] ?? ''))), static fn($part) => $part !== ''));
     $item['size'] = null;
-    $item['sugar'] = null;
+    $item['sugar'] = $item['sugar_level'] ?? null;
     $item['custom_note'] = '';
     $item['addon_ids'] = [];
     $item['addons'] = [];
@@ -92,13 +91,12 @@ if (isset($_GET['get_order_items'])) {
 
     if ((int) $item['has_sugar'] === 1) {
       foreach ($parts as $index => $part) {
-        if (in_array($part, $sugarOptions, true)) {
-          $item['sugar'] = $part;
+        if (in_array($part, ['Full Sugar', 'Less Sugar', '50% Sugar', 'No Sugar', '25% Sweet', '50% Sweet', 'Less Sweet', 'Regular', 'Extra Sweet'], true)) {
+          if ($item['sugar'] === null) $item['sugar'] = $item['sugar_level'] = $part;
           unset($parts[$index]);
           break;
         }
       }
-      if ($item['sugar'] === null) $item['sugar'] = $sugarOptions[0];
     }
 
     try {
@@ -259,7 +257,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['request_order_cancell
   $db->beginTransaction();
   try {
     $stmt = $db->prepare(
-      "SELECT o.id, o.order_number, o.order_type, o.status, p.payment_method, p.gateway
+      "SELECT o.id, o.order_number, o.order_type, o.status, p.payment_method, p.gateway,
+              EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted
          FROM orders o LEFT JOIN payments p ON p.order_id = o.id
         WHERE o.id = ? AND o.{$fkColumn} = ? FOR UPDATE"
     );
@@ -267,6 +266,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['request_order_cancell
     $orderToCancel = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$orderToCancel || $orderToCancel['order_type'] !== ORDER_PREORDER || $orderToCancel['status'] !== STATUS_PENDING) {
       throw new RuntimeException('Only pre-orders that are still pending can request cancellation. Please contact the shop if preparation has started.');
+    }
+    if (!empty($orderToCancel['inventory_deducted'])) {
+      throw new RuntimeException('This order can no longer be cancelled because its ingredients have already been deducted for preparation. Please contact the shop for help.');
     }
 
     $isManualGcash = strtolower(trim((string) ($orderToCancel['payment_method'] ?? ''))) === 'gcash'
@@ -335,7 +337,10 @@ if (isset($statusGroups[$filter])) {
 }
 
 $stmt = $db->prepare(
-  "SELECT o.*, p.payment_method, p.payment_status, p.gateway,
+  "SELECT o.*, p.payment_method, p.payment_status, p.gateway, p.reference_number,
+          EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted,
+          (SELECT pp.review_status FROM payment_proofs pp WHERE pp.payment_id=p.id ORDER BY pp.id DESC LIMIT 1) AS payment_proof_status,
+          (SELECT pp.review_note FROM payment_proofs pp WHERE pp.payment_id=p.id ORDER BY pp.id DESC LIMIT 1) AS payment_proof_note,
           cr.status AS cancellation_request_status, cr.refund_reference,
           f.id AS feedback_id,
           (SELECT COALESCE(SUM(od.quantity),0) FROM order_details od WHERE od.order_id = o.id) AS item_count
@@ -1116,6 +1121,10 @@ function renderOrderTimeline(string $status): string
             $awaitingPayment = ($o['gateway'] ?? '') === 'paymongo'
               && $o['payment_status'] === PAY_STATUS_PENDING
               && $o['status'] === STATUS_PENDING;
+            $manualPaymentPending = ($o['gateway'] ?? '') !== 'paymongo'
+              && strtolower((string) ($o['payment_method'] ?? '')) === 'gcash'
+              && $o['payment_status'] === PAY_STATUS_PENDING
+              && $o['status'] === STATUS_PENDING;
             $payUrl = APP_URL . '/payment-return.php?order=' . urlencode($o['order_number']);
           ?>
             <div class="order-row" data-order-id="<?= $o['id'] ?>" data-order-number="<?= e($o['order_number']) ?>" data-status="<?= e($o['status']) ?>" data-cancellation-status="<?= e($o['cancellation_request_status'] ?? '') ?>" data-payment-gateway="<?= e($o['gateway'] ?? '') ?>" data-manual-gcash-refund="<?= strtolower(trim((string) ($o['payment_method'] ?? ''))) === 'gcash' && ($o['gateway'] ?? '') !== 'paymongo' ? '1' : '0' ?>">
@@ -1128,6 +1137,22 @@ function renderOrderTimeline(string $status): string
                     <div class="order-date" data-pay-note style="color:var(--warn, #a45a24);font-weight:600">
                       Awaiting payment &middot; released after <?= (int) PAYMONGO_UNPAID_ORDER_MINUTES ?> min if unpaid
                     </div>
+                  <?php endif; ?>
+                  <?php if ($manualPaymentPending): ?>
+                    <div class="order-date" style="color:var(--warn, #a45a24);font-weight:600">
+                      <?= ($o['payment_proof_status'] ?? '') === 'submitted' ? 'Receipt submitted · waiting for cashier verification' : ((($o['payment_proof_status'] ?? '') === 'rejected') ? 'Payment proof needs attention · contact the cashier' : 'Payment is awaiting cashier verification') ?>
+                    </div>
+                    <?php if (!empty($o['reference_number'])): ?><div class="order-date">Reference read from your screenshot: <strong><?= e($o['reference_number']) ?></strong></div><?php endif; ?>
+                    <?php if (($o['payment_proof_status'] ?? '') === 'rejected'): ?>
+                      <div class="order-note warning"><i class="fa-solid fa-circle-exclamation"></i><span><?= e($o['payment_proof_note'] ?? 'The cashier requested a clearer transaction screenshot.') ?></span></div>
+                      <form method="POST" action="<?= APP_URL ?>/payment-proof-submit.php" enctype="multipart/form-data" style="display:grid;gap:8px;margin-top:10px;max-width:360px">
+                        <?= csrfField() ?><input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                        <label class="form-label" for="replacement-proof-<?= (int)$o['id'] ?>">Upload a clearer GCash receipt</label>
+                        <input id="replacement-proof-<?= (int)$o['id'] ?>" class="form-control" type="file" name="payment_proof" accept="image/jpeg,image/png,image/webp" required onchange="previewGcashReplacement(this)">
+                        <img class="payment-proof-preview" alt="Preview of replacement GCash transaction screenshot" style="display:none;width:min(100%,360px);max-height:280px;object-fit:contain;margin:4px auto;border:1px solid var(--border-color);border-radius:10px">
+                        <button class="btn btn-sm btn-primary" type="submit"><i class="fa-solid fa-upload"></i> Submit replacement receipt</button>
+                      </form>
+                    <?php endif; ?>
                   <?php endif; ?>
                   <?php if (($o['cancellation_request_status'] ?? '') === 'pending'): ?>
                     <div class="order-note warning"><i class="fa-solid fa-hourglass-half"></i><span>Cancellation request sent. The cashier will check the payment before cancelling.</span></div>
@@ -1163,10 +1188,12 @@ function renderOrderTimeline(string $status): string
                       </a>
                       <a class="btn btn-sm btn-outline" data-pay-actions href="<?= e($payUrl) ?>&amp;cancelled=1">Cancel</a>
                     <?php endif; ?>
-                    <?php if ($o['status'] === STATUS_PENDING && in_array($o['order_type'], [ORDER_PREORDER, 'pre-order'], true) && !$awaitingPayment && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required', 'cancelled_unpaid', 'refunded'], true)): ?>
+                    <?php if ($o['status'] === STATUS_PENDING && empty($o['inventory_deducted']) && in_array($o['order_type'], [ORDER_PREORDER, 'pre-order'], true) && !$awaitingPayment && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required', 'cancelled_unpaid', 'refunded'], true)): ?>
                       <button type="button" class="btn btn-sm btn-outline order-cancel-trigger" data-cancel-action onclick="openCancelRequestModal(<?= (int) $o['id'] ?>, '<?= e($o['order_number']) ?>')">
                         <i class="fa-solid fa-ban"></i> Request cancellation
                       </button>
+                    <?php elseif ($o['status'] === STATUS_PENDING && !empty($o['inventory_deducted'])): ?>
+                      <span class="order-note warning" role="note"><i class="fa-solid fa-lock"></i><span>Preparation has started; cancellation is no longer available.</span></span>
                     <?php endif; ?>
                     <?php if ($group === 'completed' && empty($o['feedback_id'])): ?>
                       <button class="btn btn-sm btn-outline" data-rate-btn onclick="openRateModal(<?= $o['id'] ?>)">Rate Order</button>
@@ -1537,7 +1564,7 @@ function renderOrderTimeline(string $status): string
                   showToast('success', `Payment received for ${row.dataset.orderNumber}.`, 6000);
                 }
               }
-              if (o.status === 'pending' && !['pending', 'refund_required', 'cancelled_unpaid', 'refunded'].includes(row.dataset.cancellationStatus)) {
+              if (o.status === 'pending' && !o.inventory_deducted && !['pending', 'refund_required', 'cancelled_unpaid', 'refunded'].includes(row.dataset.cancellationStatus)) {
                 const actions = row.querySelector('[data-order-actions]');
                 if (actions && !actions.querySelector('[data-cancel-action]')) {
                   const cancelButton = document.createElement('button');
@@ -1548,6 +1575,18 @@ function renderOrderTimeline(string $status): string
                   cancelButton.onclick = () => openCancelRequestModal(o.id, row.dataset.orderNumber);
                   actions.appendChild(cancelButton);
                 }
+              }
+            }
+            if (o.inventory_deducted) {
+              row.querySelectorAll('[data-cancel-action]').forEach(el => el.remove());
+              const actions = row.querySelector('[data-order-actions]');
+              if (actions && !actions.querySelector('[data-stock-cancelled-notice]')) {
+                const notice = document.createElement('span');
+                notice.className = 'order-note warning';
+                notice.setAttribute('data-stock-cancelled-notice', '');
+                notice.setAttribute('role', 'note');
+                notice.innerHTML = '<i class="fa-solid fa-lock" aria-hidden="true"></i><span>Preparation has started; cancellation is no longer available.</span>';
+                actions.appendChild(notice);
               }
             }
             if (o.status !== 'pending') {
@@ -1601,6 +1640,15 @@ function renderOrderTimeline(string $status): string
         .catch(() => {}); // silent — this is a background refresh, not a user-initiated action
     }
     setInterval(pollOrderStatuses, 20000);
+    function previewGcashReplacement(input) {
+      const img = input.parentElement.querySelector('.payment-proof-preview');
+      const file = input.files?.[0];
+      if (!file) { img.style.display = 'none'; return; }
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) {
+        input.value = ''; img.style.display = 'none'; showToast('warning', 'Choose a JPG, PNG, or WebP screenshot under 4 MB.'); return;
+      }
+      img.src = URL.createObjectURL(file); img.style.display = 'block';
+    }
   </script>
   <script src="<?= APP_URL ?>/../assets/js/cart-drawer.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/cart-drawer.js') ?>"></script>
 </body>

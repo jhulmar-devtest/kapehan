@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/inventory.php';
 require_once __DIR__ . '/../../includes/loyalty.php';
 require_once __DIR__ . '/../../includes/paymongo.php';
 require_once __DIR__ . '/../../includes/order-pricing.php';
+require_once __DIR__ . '/../../includes/manual-gcash.php';
 requireRole(ROLE_CASHIER);
 $db = Database::getInstance();
 $currentUser = currentUserId();
@@ -89,6 +90,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
     // an order that no longer exists. (A network call, so it happens before
     // the transaction below, never while a row is locked.)
     if ($status === STATUS_CANCELLED) {
+      $cancelEligibility = $db->prepare("SELECT o.status,
+          EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted
+        FROM orders o WHERE o.id = ? AND o.order_type = 'pre-order'");
+      $cancelEligibility->execute([$oid]);
+      $eligibility = $cancelEligibility->fetch(PDO::FETCH_ASSOC);
+      if (!$eligibility || $eligibility['status'] !== STATUS_PENDING || !empty($eligibility['inventory_deducted'])) {
+        flash('global', 'This order can no longer be cancelled because preparation has started or its ingredients have already been deducted.', 'warning');
+        redirect(APP_URL . '/cashier/preorders.php');
+      }
       $closed = paymongoCloseOrderPaymentPage($db, $oid);
       if ($closed === 'error') {
         flash('global', "Could not close the customer's online payment page right now. Please try again in a moment.", 'error');
@@ -114,7 +124,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
       $allowedFrom = [
         STATUS_PREPARING => [STATUS_PENDING],
         STATUS_READY     => [STATUS_PREPARING],
-        STATUS_CANCELLED => [STATUS_PENDING, STATUS_PREPARING, STATUS_READY],
+        // Once preparation is complete and the order is Ready, it must remain
+        // available for pickup; cancel/refund issues are handled separately.
+        STATUS_CANCELLED => [STATUS_PENDING],
       ];
       if ($currentStatus === $status) {
         throw new RuntimeException("This order is already {$status}.");
@@ -138,6 +150,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
         $deducted = $db->prepare('SELECT 1 FROM inventory_order_deductions WHERE order_id = ?');
         $deducted->execute([$oid]);
         if (!$deducted->fetchColumn()) throw new RuntimeException('Accept this order first so inventory is deducted before preparation starts.');
+      }
+
+      if ($status === STATUS_CANCELLED) {
+        $deducted = $db->prepare('SELECT 1 FROM inventory_order_deductions WHERE order_id = ? LIMIT 1');
+        $deducted->execute([$oid]);
+        if ($deducted->fetchColumn()) {
+          throw new RuntimeException('This order can no longer be cancelled because its ingredients have already been deducted for preparation.');
+        }
       }
 
       // Online (PayMongo) orders must be paid before they can move forward.
@@ -189,6 +209,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
   redirect(APP_URL . '/cashier/preorders.php');
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reject_manual_payment_proof'])) {
+  verifyCsrf();
+  $oid = (int) ($_POST['order_id'] ?? 0);
+  $reason = sanitizeString($_POST['proof_rejection_reason'] ?? '', 255);
+  try {
+    if ($reason === '') throw new RuntimeException('Enter a short reason so the customer knows what to fix.');
+    $db->beginTransaction();
+    $stmt = $db->prepare("SELECT o.status,p.gateway,p.payment_status,p.id AS payment_id FROM orders o JOIN payments p ON p.order_id=o.id WHERE o.id=? AND o.order_type='pre-order' FOR UPDATE");
+    $stmt->execute([$oid]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row || $row['status'] !== STATUS_PENDING || $row['payment_status'] !== PAY_STATUS_PENDING || $row['gateway'] === 'paymongo') throw new RuntimeException('Only a pending manual GCash order can have its proof returned.');
+    $proof = $db->prepare("SELECT id FROM payment_proofs WHERE payment_id=? AND review_status='submitted' ORDER BY id DESC LIMIT 1 FOR UPDATE");
+    $proof->execute([(int)$row['payment_id']]);
+    $proofId = (int)$proof->fetchColumn();
+    if (!$proofId) throw new RuntimeException('There is no submitted payment screenshot to return.');
+    $db->prepare("UPDATE payment_proofs SET review_status='rejected',review_note=?,reviewed_by_role=?,reviewed_by_id=?,reviewed_at=NOW() WHERE id=?")
+      ->execute([$reason, ROLE_CASHIER, $currentUser, $proofId]);
+    $db->commit();
+    auditLog(ROLE_CASHIER, $currentUser, 'reject_manual_gcash_proof', 'orders', $oid);
+    flash('global', 'Receipt returned to the customer for a clearer or corrected upload.', 'success');
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    flash('global', $e instanceof RuntimeException ? $e->getMessage() : 'Could not return this receipt. Please try again.', 'error');
+  }
+  redirect(APP_URL . '/cashier/preorders.php');
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verify_manual_payment'])) {
   verifyCsrf();
   $oid = (int) ($_POST['order_id'] ?? 0);
@@ -202,11 +249,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verify_manual_payment
     $cancelStmt->execute([$oid]);
     $cancelRequest = $cancelStmt->fetchColumn();
     if ($cancelRequest === 'pending' || $cancelRequest === 'refund_required') throw new RuntimeException('Resolve the cancellation request before verifying payment.');
-    $payment = $db->prepare('SELECT gateway, payment_status FROM payments WHERE order_id = ? FOR UPDATE');
+    $payment = $db->prepare('SELECT gateway, payment_status, reference_number, id AS payment_id FROM payments WHERE order_id = ? FOR UPDATE');
     $payment->execute([$oid]);
     $paymentRow = $payment->fetch(PDO::FETCH_ASSOC);
     if (!$paymentRow || $paymentRow['gateway'] === 'paymongo') throw new RuntimeException('This action is only for manual GCash payments.');
     if ($paymentRow['payment_status'] !== PAY_STATUS_PENDING) throw new RuntimeException('This payment is not awaiting manual verification.');
+    $proofStmt = $db->prepare('SELECT id, extracted_reference, review_status FROM payment_proofs WHERE payment_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE');
+    $proofStmt->execute([(int) $paymentRow['payment_id']]);
+    $proof = $proofStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$proof || $proof['review_status'] !== 'submitted') throw new RuntimeException('A newly submitted payment screenshot is required before verification.');
+    $verifiedReference = (string) ($proof['extracted_reference'] ?? '');
+    if ($refError = gcashRefInputError($verifiedReference)) throw new RuntimeException('The screenshot has no readable reference number. Reject it and ask the customer for a clearer receipt.');
+    $verifiedReference = normalizeGcashRef($verifiedReference);
+    $duplicate = $db->prepare("SELECT COUNT(*) FROM payments WHERE order_id <> ? AND payment_method = 'GCash' AND payment_status IN (?, ?) AND REPLACE(REPLACE(REPLACE(reference_number, ' ', ''), '-', ''), '.', '') = ?");
+    $duplicate->execute([$oid, PAY_STATUS_PENDING, PAY_STATUS_PAID, $verifiedReference]);
+    if ((int) $duplicate->fetchColumn() > 0) throw new RuntimeException('That GCash reference is already attached to another order.');
+    $db->prepare('UPDATE payments SET reference_number=? WHERE order_id=?')->execute([$verifiedReference, $oid]);
+    $db->prepare("UPDATE payment_proofs SET review_status='verified',reviewed_by_role=?,reviewed_by_id=?,reviewed_at=NOW(),review_note=NULL WHERE id=? AND review_status='submitted'")
+      ->execute([ROLE_CASHIER, $currentUser, (int) $proof['id']]);
     $db->prepare('UPDATE payments SET payment_status = ?, paid_at = NOW() WHERE order_id = ? AND payment_status = ?')
       ->execute([PAY_STATUS_PAID, $oid, PAY_STATUS_PENDING]);
     $db->commit();
@@ -256,6 +316,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resolve_cancellation'
     $requestRow = $requestStmt->fetch(PDO::FETCH_ASSOC);
     if (!$orderRow || $orderRow['status'] !== STATUS_PENDING || !$requestRow || $requestRow['status'] !== 'pending') {
       throw new RuntimeException('This cancellation request is no longer waiting for review. Refresh the queue.');
+    }
+    if ($decision !== 'reject') {
+      $deducted = $db->prepare('SELECT 1 FROM inventory_order_deductions WHERE order_id = ? LIMIT 1');
+      $deducted->execute([$oid]);
+      if ($deducted->fetchColumn()) {
+        throw new RuntimeException('This order has already had ingredients deducted. Decline the cancellation request and contact the customer; it cannot be cancelled or refunded through this workflow.');
+      }
     }
     $paymentStmt = $db->prepare('SELECT gateway, payment_status, amount_paid FROM payments WHERE order_id = ? FOR UPDATE');
     $paymentStmt->execute([$oid]);
@@ -318,6 +385,8 @@ $orders = $db->query(
           COALESCE(s.student_id_no, f.faculty_id_no) AS customer_id,
           p.payment_method, p.reference_number, p.recipient_name, p.recipient_number,
           p.gateway, p.payment_status AS pay_status, p.amount_paid,
+          pp.id AS proof_id, pp.extracted_reference AS proof_extracted_reference,
+          pp.ocr_available AS proof_ocr_available, pp.review_status AS proof_review_status, pp.review_note AS proof_review_note,
           EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_accepted,
           cr.status AS cancellation_request_status, cr.reason AS cancellation_reason,
           c.full_name AS locked_by_name
@@ -325,6 +394,7 @@ $orders = $db->query(
    LEFT JOIN students s ON o.student_id = s.id
    LEFT JOIN faculty f ON o.faculty_id = f.id
    LEFT JOIN payments p ON o.id = p.order_id
+   LEFT JOIN payment_proofs pp ON pp.id = (SELECT MAX(pp2.id) FROM payment_proofs pp2 WHERE pp2.payment_id = p.id)
    LEFT JOIN order_cancellation_requests cr ON cr.order_id = o.id
    LEFT JOIN cashiers c ON o.locked_by = c.id
    WHERE o.order_type = 'pre-order'
@@ -344,7 +414,7 @@ $orderIds = array_values(array_unique(array_map(static fn($order) => (int) $orde
 $itemLinesByOrder = array_fill_keys($orderIds, []);
 if ($orderIds) {
   $itemsStmt = $db->prepare(
-    'SELECT od.id AS detail_id, od.order_id, od.quantity, od.customization_note, pr.name
+    'SELECT od.id AS detail_id, od.order_id, od.quantity, od.customization_note, od.sweetness_measure_snapshot, pr.name
        FROM order_details od
        JOIN products pr ON pr.id = od.product_id
       WHERE od.order_id IN (' . implode(',', array_fill(0, count($orderIds), '?')) . ')
@@ -368,6 +438,7 @@ if ($orderIds) {
       'name' => (string) $item['name'],
       'quantity' => (int) $item['quantity'],
       'customization' => $customization,
+      'sweetness_measure' => (string) ($item['sweetness_measure_snapshot'] ?? ''),
       'addons' => $addons,
     ];
   }
@@ -540,6 +611,8 @@ layoutHeader('Pre-orders', '');
   .order-item-line + .order-item-line { margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color); }
   .order-item-name { color:var(--text-color); font-weight:800; line-height:1.4; }
   .order-item-options { margin-left:14px; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
+  .order-item-sweetness-measure { display:inline-flex; align-items:flex-start; gap:6px; margin:5px 0 0 14px; padding:5px 9px; max-width:calc(100% - 14px); color:var(--primary-color); background:var(--primary-subtle); border:1px solid color-mix(in srgb, var(--primary-color) 18%, transparent); border-radius:8px; font-size:.75rem; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
+  .order-item-sweetness-measure i { margin-top:2px; flex:0 0 auto; }
   .order-item-addons { display:grid; gap:2px; margin:3px 0 0 14px; }
   .order-item-addon { color:var(--primary-color); font-size:.72rem; font-weight:700; line-height:1.4; }
 
@@ -571,9 +644,10 @@ layoutHeader('Pre-orders', '');
 
   .payment-verify-body {
     padding: var(--space-3) var(--space-3);
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 16px;
   }
 
   .payment-method-badge {
@@ -597,8 +671,40 @@ layoutHeader('Pre-orders', '');
   }
 
   .ref-number-wrap {
-    flex: 1;
     min-width: 0;
+  }
+
+  .payment-proof-panel {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .payment-proof-copy { min-width: 0; }
+  .payment-proof-copy .ref-label { margin-bottom: 4px; }
+  .payment-proof-help { color: var(--text-muted); font-size: .72rem; line-height: 1.4; }
+  .proof-review-form {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+    width: 100%;
+  }
+  .proof-review-form label { grid-column: 1 / -1; }
+  .proof-review-form .form-control { min-width: 0; }
+  .proof-returned { grid-column: 1 / -1; margin: 0; }
+
+  @media (max-width: 540px) {
+    .payment-verify-body { grid-template-columns: minmax(0, 1fr); }
+    .payment-proof-panel { grid-template-columns: minmax(0, 1fr); }
+    .proof-review-form { grid-template-columns: minmax(0, 1fr); }
+    .proof-review-form label { grid-column: auto; }
+    .proof-review-form button, .payment-proof-panel > .btn { width: 100%; justify-content: center; }
   }
 
   .ref-label {
@@ -1150,6 +1256,9 @@ layoutHeader('Pre-orders', '');
                 <?php if (!empty($itemLine['customization'])): ?>
                   <div class="order-item-options"><?= e($itemLine['customization']) ?></div>
                 <?php endif; ?>
+                <?php if (!empty($itemLine['sweetness_measure'])): ?>
+                  <div class="order-item-sweetness-measure"><i class="fa-solid fa-droplet" aria-hidden="true"></i><span>Sweetness: <?= e($itemLine['sweetness_measure']) ?></span></div>
+                <?php endif; ?>
                 <?php if (!empty($itemLine['addons'])): ?>
                   <div class="order-item-addons">
                     <?php foreach ($itemLine['addons'] as $addon):
@@ -1177,7 +1286,7 @@ layoutHeader('Pre-orders', '');
                 <?= $pay['label'] ?>
               </div>
               <div class="ref-number-wrap">
-                <div class="ref-label">Reference No.</div>
+                <div class="ref-label">GCash reference number</div>
                 <?php if (!empty($o['reference_number'])): ?>
                   <div class="ref-number"><?= e($o['reference_number']) ?></div>
                 <?php else: ?>
@@ -1188,6 +1297,25 @@ layoutHeader('Pre-orders', '');
                   <div style="font-size:13px;font-weight:600"><?= e($o['recipient_name'] ?? '') ?> &middot; <?= e($o['recipient_number']) ?></div>
                 <?php endif; ?>
               </div>
+              <?php if (!empty($o['proof_id'])): ?>
+                <div class="payment-proof-panel">
+                  <div class="payment-proof-copy">
+                    <div class="ref-label">Customer payment screenshot</div>
+                    <div class="payment-proof-help"><?= !empty($o['proof_extracted_reference']) ? 'Reference detected · verify the amount and transaction in the GCash merchant account.' : 'Reference not detected · request a clearer screenshot before verifying.' ?></div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-outline" onclick="openPaymentProof(<?= (int) $o['proof_id'] ?>, '<?= e($o['order_number']) ?>')"><i class="fa-solid fa-image"></i> View receipt</button>
+                  <?php if (($o['proof_review_status'] ?? '') === 'submitted' && ($o['pay_status'] ?? '') !== PAY_STATUS_PAID): ?>
+                    <form method="POST" class="proof-review-form" data-confirm-message="Return this payment screenshot to the customer for correction? The payment will remain pending.">
+                      <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>"><input type="hidden" name="reject_manual_payment_proof" value="1"><input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                      <label class="ref-label" for="proof-reason-<?= (int)$o['id'] ?>"><?= empty($o['proof_extracted_reference']) ? 'Reason · reference could not be read' : 'Reason to customer' ?></label>
+                      <input id="proof-reason-<?= (int)$o['id'] ?>" class="form-control" name="proof_rejection_reason" maxlength="255" placeholder="e.g. Screenshot is unclear" required>
+                      <button type="submit" class="btn btn-sm btn-outline"><i class="fa-solid fa-rotate"></i> Request clearer proof</button>
+                    </form>
+                  <?php elseif (($o['proof_review_status'] ?? '') === 'rejected'): ?>
+                    <div class="verify-notice proof-returned"><strong>Returned to customer:</strong> <?= e($o['proof_review_note'] ?? 'Replacement screenshot requested.') ?></div>
+                  <?php endif; ?>
+                </div>
+              <?php endif; ?>
             </div>
           </div>
 
@@ -1216,7 +1344,10 @@ layoutHeader('Pre-orders', '');
             <?php endif; ?>
           <?php endif; ?>
 
-          <?php if (($o['cancellation_request_status'] ?? '') === 'pending'): ?>
+            <?php if (($o['cancellation_request_status'] ?? '') === 'pending' && !empty($o['inventory_accepted'])): ?>
+                <button type="button" class="btn btn-warning btn-sm flex-1" disabled><i class="fa-solid fa-lock"></i> Stock deducted — cancellation unavailable</button>
+                <button class="btn btn-ghost btn-sm" name="decision" value="reject" type="submit">Decline request</button>
+              <?php elseif (($o['cancellation_request_status'] ?? '') === 'pending'): ?>
             <div class="cancellation-request-panel" role="note" aria-label="Customer cancellation request">
               <div class="cancellation-request-heading"><i class="fa-solid fa-circle-exclamation"></i><span>Customer requested cancellation</span></div>
               <div class="cancellation-reason-label">Reason from customer</div>
@@ -1301,7 +1432,7 @@ layoutHeader('Pre-orders', '');
             <?php endif; ?>
 
 
-            <?php if (in_array($o['status'], [STATUS_PENDING, STATUS_PREPARING, STATUS_READY], true) && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required'], true)): ?>
+            <?php if ($o['status'] === STATUS_PENDING && empty($o['inventory_accepted']) && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required'], true)): ?>
               <button type="button" class="btn btn-danger btn-sm" onclick="handleCancelOrder(<?= $o['id'] ?>, '<?= e($o['order_number']) ?>', <?= ($o['pay_status'] ?? '') === PAY_STATUS_PAID ? 'true' : 'false' ?>)" title="Cancel order">
                 <i class="fa-solid fa-xmark"></i>
               </button>
@@ -1348,6 +1479,19 @@ layoutHeader('Pre-orders', '');
           <button type="button" class="btn btn-success flex-1" id="queueQrConfirm" onclick="confirmQueueQrHandover()"><i class="fa-solid fa-check"></i> Confirm Handover</button>
         </div>
       </section>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="payment-proof-modal" role="dialog" aria-modal="true" aria-labelledby="payment-proof-title" onclick="if(event.target===this)closePaymentProof()">
+  <div class="modal" style="width:min(760px,100%);overflow:hidden">
+    <div class="modal-header">
+      <div class="modal-title" id="payment-proof-title"><i class="fa-solid fa-receipt"></i> GCash receipt <span id="payment-proof-order" style="color:var(--text-muted);font-size:.8rem"></span></div>
+      <button type="button" class="modal-close" onclick="closePaymentProof()" aria-label="Close receipt"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div style="padding:16px;background:var(--surface-sunken);text-align:center;min-height:160px;display:grid;place-items:center">
+      <img id="payment-proof-image" alt="Customer GCash transaction screenshot" style="display:block;max-width:100%;max-height:72vh;object-fit:contain;border-radius:8px">
+      <div id="payment-proof-image-error" role="status" hidden style="color:var(--text-muted);font-size:.9rem">Receipt image could not be loaded. Close this window and try again.</div>
     </div>
   </div>
 </div>
@@ -1507,6 +1651,36 @@ layoutHeader('Pre-orders', '');
     queueQrBusy = false;
     document.getElementById('queue-qr-modal').classList.add('hidden');
   }
+
+  function openPaymentProof(proofId, orderNumber) {
+    const modal = document.getElementById('payment-proof-modal');
+    const image = document.getElementById('payment-proof-image');
+    const error = document.getElementById('payment-proof-image-error');
+    error.hidden = true;
+    error.style.display = 'none';
+    image.style.display = 'block';
+    image.onerror = () => {
+      image.style.display = 'none';
+      error.hidden = false;
+      error.style.display = 'block';
+    };
+    image.src = `<?= APP_URL ?>/api/payment-proof-image.php?proof_id=${encodeURIComponent(proofId)}`;
+    document.getElementById('payment-proof-order').textContent = `· ${orderNumber}`;
+    modal.classList.remove('hidden');
+    modal.querySelector('.modal-close').focus();
+  }
+
+  function closePaymentProof() {
+    const modal = document.getElementById('payment-proof-modal');
+    modal.classList.add('hidden');
+    const image = document.getElementById('payment-proof-image');
+    image.removeAttribute('src');
+    image.style.display = 'none';
+  }
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !document.getElementById('payment-proof-modal').classList.contains('hidden')) closePaymentProof();
+  });
 
   document.getElementById('queue-qr-modal').addEventListener('click', function(event) {
     if (event.target === this) closeQueueQrModal();

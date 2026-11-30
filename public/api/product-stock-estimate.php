@@ -25,6 +25,8 @@ $addonIds = $_GET['addon_ids'] ?? [];
 if (!is_array($addonIds)) $addonIds = [$addonIds];
 $sizeLabel = $_GET['size_label'] ?? '';
 if (!is_string($sizeLabel)) $sizeLabel = '';
+$sugarLevel = $_GET['sweetness_percent'] ?? $_GET['sugar_level'] ?? null;
+if (!is_string($sugarLevel) && !is_int($sugarLevel)) $sugarLevel = null;
 $addonQuantities = $_GET['addon_quantities'] ?? [];
 if (!is_array($addonQuantities)) $addonQuantities = [];
 try {
@@ -33,7 +35,8 @@ try {
     $productId,
     sanitizeString($sizeLabel, 30),
     $addonIds,
-    $addonQuantities
+    $addonQuantities,
+    $sugarLevel !== null ? sanitizeString((string) $sugarLevel, 20) : null
   );
   echo json_encode(['success' => true] + $estimate);
 } catch (RuntimeException $e) {

@@ -53,10 +53,14 @@
 </aside>
 
 <div class="modal-overlay" id="paymentModal" hidden>
-  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="paymentHeading">
+  <div class="modal-box payment-modal" role="dialog" aria-modal="true" aria-labelledby="paymentHeading">
     <button class="modal-close" onclick="closePaymentModal()" aria-label="Close">&times;</button>
     <div class="confirm-heading" id="paymentHeading">Pay with GCash</div>
-    <p class="confirm-subheading">Send the exact amount below, then paste your GCash reference number.</p>
+    <p class="confirm-subheading">Send the exact amount below, then upload your successful transaction receipt. The cashier will verify it before preparing your order.</p>
+    <?php $gcashQrKeyForCart = trim((string) getSetting('gcash_qr_key', ''));
+    if ($gcashQrKeyForCart !== ''): ?><div id="gcashQrPayment" class="gcash-qr-payment"><img src="<?= APP_URL ?>/api/gcash-qr.php?v=<?= e(rawurlencode($gcashQrKeyForCart)) ?>" alt="Kapehan ni Amang GCash merchant QR">
+        <div class="gcash-qr-actions"><a href="<?= APP_URL ?>/api/gcash-qr.php?download=1&amp;v=<?= e(rawurlencode($gcashQrKeyForCart)) ?>" download="kapehan-gcash-qr.png" class="btn btn-outline"><i class="fa-solid fa-download"></i> Download QR</a><span>Pay by scanning this code. If you’re using one phone, download it and open it in your payment app if it supports QR images.</span></div>
+      </div><?php else: ?><p class="confirm-subheading">No QR is set yet. Send the payment to the GCash number shown below.</p><?php endif; ?>
     <div class="confirm-details">
       <div class="confirm-row"><span>Account name</span><strong id="gcashPaymentName" style="text-align:right;overflow-wrap:anywhere"><?= e(gcashPaymentName() ?: 'Name not configured') ?></strong></div>
       <div class="confirm-row"><span>GCash number</span><strong id="gcashPaymentNumber" style="text-align:right;overflow-wrap:anywhere"><?= e(gcashPaymentNumber() ?: 'Number not configured') ?></strong></div>
@@ -68,9 +72,13 @@
     <script>
       window.PAYMONGO_ENABLED = <?= paymongoEnabled() ? 'true' : 'false' ?>;
     </script>
-    <label class="field-label" for="refNo">GCash reference number</label>
-    <input class="field-input" id="refNo" type="text" inputmode="numeric" pattern="[0-9]{<?= (int) GCASH_REF_DIGITS ?>}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?= (int) GCASH_REF_DIGITS ?>-digit reference number" maxlength="<?= (int) GCASH_REF_DIGITS ?>">
-    <div class="confirm-actions" style="margin-top:18px">
+    <label class="field-label" for="paymentProofFile">Payment receipt screenshot</label>
+    <input class="field-input" id="paymentProofFile" type="file" accept="image/jpeg,image/png,image/webp">
+    <small id="paymentProofHint" class="cart-hint" style="display:block;margin-top:6px">After paying, upload the full successful-payment receipt here. This is different from the shop QR above. The system reads the reference number from your receipt; the cashier still verifies the payment.</small>
+    <div id="paymentProofPreviewWrap" hidden style="margin-top:10px"><img id="paymentProofPreview" alt="Preview of uploaded GCash transaction screenshot" style="display:block;width:min(100%,360px);max-height:280px;object-fit:contain;margin:auto;border:1px solid var(--border-color);border-radius:10px">
+      <div id="paymentProofOcrStatus" class="cart-hint" role="status" style="margin-top:6px;text-align:center"></div>
+    </div>
+    <div class="confirm-actions payment-actions" style="margin-top:18px">
       <button class="btn btn-ghost" onclick="closePaymentModal()">Back to cart</button>
       <button class="btn btn-primary" id="submitPaymentButton" onclick="submitOrder()" <?= gcashPaymentNumber() !== '' && gcashPaymentName() !== '' ? '' : 'disabled' ?>>Submit order</button>
     </div>

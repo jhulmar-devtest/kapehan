@@ -18,6 +18,7 @@ ini_set('display_errors', '0');
 require_once __DIR__ . '/../../includes/loyalty.php';
 require_once __DIR__ . '/../../includes/inventory.php';
 require_once __DIR__ . '/../../includes/order-pricing.php';
+require_once __DIR__ . '/../../includes/manual-gcash.php';
 header('Content-Type: application/json');
 
 if (!isLoggedIn() || !in_array(currentRole(), [ROLE_STUDENT, ROLE_FACULTY], true)) {
@@ -46,9 +47,15 @@ try {
   error_log('PayMongo cleanup failed: ' . $e->getMessage());
 }
 
-$data = json_decode(file_get_contents('php://input'), true) ?? [];
+$proofFile = null;
+if (str_contains((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'multipart/form-data')) {
+  $data = json_decode((string) ($_POST['payload'] ?? ''), true) ?? [];
+  $proofFile = $_FILES['payment_proof'] ?? null;
+} else {
+  $data = json_decode(file_get_contents('php://input'), true) ?? [];
+}
 $items       = $data['items'] ?? [];
-$ref         = is_string($data['reference_no'] ?? null) ? trim($data['reference_no']) : '';
+$ref         = ''; // The reference is accepted only from server-side OCR of the uploaded proof.
 $notes       = sanitizeString($data['notes'] ?? '', 500);
 $deliveryLocation = $role === ROLE_FACULTY
   ? sanitizeString($data['delivery_location'] ?? '', 255)
@@ -130,27 +137,24 @@ if (!$slotOk) {
 // sentinel row (00:00:01 is never on the slot grid) to serialize ASAP checkouts.
 $slotLockTime = $isAsap ? '00:00:01' : $pickupTime;
 
-// Pre-orders are GCash-only — no cash, no other e-wallets/banks. A
-// reference number is always required since there's no cash fallback.
+// Pre-orders are GCash-only — no cash, no other e-wallets/banks.
 $method = 'GCash';
 // Online GCash through PayMongo: no reference number, no manual verification.
 $viaGateway = paymongoEnabled() && (($data['pay_via'] ?? '') === 'paymongo');
 
-// Manual GCash needs the shop's account and a valid, unused reference number.
+// Manual GCash needs the shop's account, a receipt screenshot, and a unique
+// reference detected from that screenshot by server-side OCR.
 // Returns [http status, message] or null when everything is fine. Kept as a
 // function because an order fully covered by loyalty points needs none of this,
 // and whether that is the case is only known once the reward is applied.
-$manualPaymentError = function () use (&$ref, $db): ?array {
+$manualPaymentError = function () use (&$ref, $db, $proofFile): ?array {
   if (gcashPaymentNumber() === '' || gcashPaymentName() === '') {
     return [503, 'Online ordering is temporarily unavailable while the shop configures its GCash account.'];
   }
-  if (empty($ref)) return [422, 'GCash reference number is required.'];
-  if ($refError = gcashRefInputError($ref)) return [422, $refError];
-  // Refuse a reference already used for another order (the same receipt
-  // cannot pay twice).
-  $ref = normalizeGcashRef($ref);
-  if (gcashRefInUse($db, $ref)) {
-    return [422, 'This GCash reference number was already used for another order. Please check your receipt.'];
+  if (empty($proofFile) || ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+    return [422, ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE
+      ? 'Upload a screenshot of the successful GCash transaction to submit this manual payment.'
+      : 'The screenshot upload failed. Choose a JPG, PNG, or WebP image under 4 MB and try again.'];
   }
   return null;
 };
@@ -206,6 +210,28 @@ try {
   exit;
 }
 
+  $proofFileKey = null;
+$proofOcrAvailable = false;
+$proofExtractedReference = null;
+if (!$viaGateway && $proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+  try {
+    $proofFileKey = manualGcashStoreImage($proofFile, 'proofs');
+    $ocr = manualGcashExtractReference((string) manualGcashImagePath($proofFileKey, 'proofs'));
+    $proofOcrAvailable = (bool) $ocr['available'];
+    $proofExtractedReference = $ocr['reference'];
+    if (!$proofOcrAvailable) throw new RuntimeException('Automatic reference reading is unavailable. Please contact the shop before submitting payment.');
+    if (!$proofExtractedReference) throw new RuntimeException('We could not read one clear GCash reference number from this screenshot. Upload a full, clear transaction receipt and try again.');
+    $ref = normalizeGcashRef($proofExtractedReference);
+    if ($refError = gcashRefInputError($ref)) throw new RuntimeException($refError);
+    if (gcashRefInUse($db, $ref)) throw new RuntimeException('This GCash reference number was already used for another order. Please check your receipt.');
+  } catch (Throwable $e) {
+    manualGcashDeleteImage($proofFileKey, 'proofs');
+    http_response_code(422);
+    echo json_encode(['ok' => false, 'message' => $e instanceof RuntimeException ? $e->getMessage() : 'Could not process the payment screenshot. Please try another image.']);
+    exit;
+  }
+}
+
 $gcashRefLockName = null;
 $db->beginTransaction();
 try {
@@ -259,6 +285,8 @@ try {
   // and no PayMongo session. Otherwise the checks deferred above run now.
   $isFree = $total <= 0;
   if ($isFree) {
+    manualGcashDeleteImage($proofFileKey, 'proofs');
+    $proofFileKey = null;
     $viaGateway = false;
     $ref = null;
   } elseif (!$viaGateway && $mayBeFree && ($paymentError = $manualPaymentError())) {
@@ -292,12 +320,14 @@ try {
   $orderId = (int) $db->lastInsertId();
 
   $stmt = $db->prepare(
-    "INSERT INTO order_details (order_id, product_id, quantity, price_at_time, subtotal, customization_note)
-     VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO order_details (order_id, product_id, quantity, price_at_time, subtotal, customization_note, sugar_level, sweetness_percent, sweetness_measure_snapshot)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   foreach ($details as $d) {
-    $stmt->execute([$orderId, $d['product_id'], $d['qty'], $d['price'], $d['sub'], $d['note']]);
-    saveOrderLineAddonSnapshots($db, (int) $db->lastInsertId(), $d['addons']);
+    $stmt->execute([$orderId, $d['product_id'], $d['qty'], $d['price'], $d['sub'], $d['note'], $d['sugar_level'], $d['sweetness_percent'], $d['sweetness_measure_snapshot']]);
+    $detailId = (int) $db->lastInsertId();
+    saveOrderLineAddonSnapshots($db, $detailId, $d['addons']);
+    saveOrderLineSweetenerSnapshots($db, $detailId, $d['qty'], $d['sweetener_ingredients']);
   }
 
   reserveInventoryForOrder($db, $orderId, (string) $role, (int) currentUserId(), false);
@@ -321,14 +351,20 @@ try {
     )->execute([$orderId, $method, $total, $payStatus]);
   } else {
     $db->prepare(
-      "INSERT INTO payments (order_id, payment_method, amount_paid, payment_status, reference_number, recipient_name, recipient_number, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    )->execute([$orderId, $method, $total, $payStatus, $ref ?: null, gcashPaymentName(), gcashPaymentNumber(), $paidAt]);
+      "INSERT INTO payments (order_id, payment_method, amount_paid, payment_status, reference_number, recipient_name, recipient_number, gcash_qr_key_snapshot, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )->execute([$orderId, $method, $total, $payStatus, $ref ?: null, gcashPaymentName(), gcashPaymentNumber(), trim((string) getSetting('gcash_qr_key', '')) ?: null, $paidAt]);
+    $paymentId = (int) $db->lastInsertId();
+    if ($proofFileKey !== null) {
+      $db->prepare('INSERT INTO payment_proofs (payment_id,file_key,extracted_reference,ocr_available) VALUES (?,?,?,?)')
+        ->execute([$paymentId, $proofFileKey, $proofExtractedReference, $proofOcrAvailable ? 1 : 0]);
+    }
   }
 
   $redemptionResult = loyaltyRedeemForOrder($db, $role, $customerId, $orderId, array_sum(array_column($details, 'sub')), $redeemPoints, $role, $customerId, $redeemProductId, $details, $redeemGeneralPoints);
 
   $db->commit();
+  $proofFileKey = null; // file now belongs to the committed payment_proofs row
   gcashRefUnlock($db, $gcashRefLockName);
   $gcashRefLockName = null;
   auditLog($role, currentUserId(), 'place_preorder', 'orders', $orderId);
@@ -375,6 +411,9 @@ try {
     'loyalty_balance' => $redemptionResult['balance'],
     'points_expected_after_pickup' => loyaltyPointsFromSpend($db, $total),
     'free_order'   => $isFree,
+    'payment_proof_submitted' => !$isFree && !$viaGateway,
+    'proof_reference_detected' => $proofExtractedReference !== null,
+    'proof_ocr_available' => $proofOcrAvailable,
     'message'      => "Order {$orderNo} placed! Show your order QR at the counter to claim it.",
   ]);
 } catch (\Throwable $e) {
@@ -382,6 +421,7 @@ try {
   // rollBack() with no open transaction would itself throw and hide this error.
   if ($db->inTransaction()) $db->rollBack();
   gcashRefUnlock($db, $gcashRefLockName ?? null);
+  manualGcashDeleteImage($proofFileKey, 'proofs');
   error_log('checkout failed: ' . $e->getMessage());
   http_response_code($e instanceof RuntimeException ? 422 : 500);
   echo json_encode(['ok' => false, 'message' => $e instanceof RuntimeException ? $e->getMessage() : 'Order failed. Please try again.']);

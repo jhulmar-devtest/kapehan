@@ -11,6 +11,7 @@
 // ============================================================
 
 require_once __DIR__ . '/../../config/init.php';
+require_once __DIR__ . '/../../includes/manual-gcash.php';
 requireRole(ROLE_ADMIN);
 $db = Database::getInstance();
 
@@ -53,7 +54,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gcash'])) {
   verifyCsrf();
-  flashOldInput($_POST); // keep what they typed if validation fails
+  $safeOldInput = $_POST;
+  unset($safeOldInput['csrf_token'], $safeOldInput['confirm_password'], $safeOldInput['save_gcash']);
+  flashOldInput($safeOldInput); // keep ordinary fields only; never retain the password in session
   $name   = trim(preg_replace('/\s+/', ' ', (string) ($_POST['gcash_payment_name'] ?? '')));
   $number = normalizePhMobile((string) ($_POST['gcash_payment_number'] ?? ''));
 
@@ -82,25 +85,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gcash'])) {
   } elseif ($number === null) {
     flash('global', 'Enter a valid Philippine mobile number, e.g. 09171234567.', 'error');
   } else {
-    $oldName   = gcashPaymentName();
-    $oldNumber = gcashPaymentNumber();
-    setSetting('gcash_payment_name', $name);
-    setSetting('gcash_payment_number', $number);
-    if ($oldName !== $name || $oldNumber !== $number) {
-      auditLog(ROLE_ADMIN, currentUserId(), 'update_gcash_recipient', 'was ' . $oldName . ' / ' . $oldNumber);
+    $newKey = null;
+    $uploadError = $_FILES['gcash_qr_image']['error'] ?? UPLOAD_ERR_NO_FILE;
+    try {
+      if ($uploadError !== UPLOAD_ERR_NO_FILE) {
+        $newKey = manualGcashStoreImage($_FILES['gcash_qr_image'] ?? null, 'qr');
+      }
+      $db->beginTransaction();
+      $oldName   = gcashPaymentName();
+      $oldNumber = gcashPaymentNumber();
+      setSetting('gcash_payment_name', $name);
+      setSetting('gcash_payment_number', $number);
+      if ($newKey !== null) setSetting('gcash_qr_key', $newKey);
+      if ($oldName !== $name || $oldNumber !== $number) {
+        auditLog(ROLE_ADMIN, currentUserId(), 'update_gcash_recipient', 'was ' . $oldName . ' / ' . $oldNumber);
+      }
+      if ($newKey !== null) auditLog(ROLE_ADMIN, currentUserId(), 'update_gcash_qr');
+      $db->commit();
+      getOldInput(); // saved OK — discard the stashed form values
+      flash('global', $newKey !== null ? 'GCash merchant details and QR saved.' : 'GCash merchant details saved.', 'success');
+    } catch (Throwable $e) {
+      if ($db->inTransaction()) $db->rollBack();
+      manualGcashDeleteImage($newKey, 'qr');
+      flash('global', $e instanceof RuntimeException ? $e->getMessage() : 'Could not save the GCash merchant details. Please try again.', 'error');
     }
-    getOldInput(); // saved OK — discard the stashed form values
-    flash('global', 'GCash payment recipient updated.', 'success');
   }
-  redirect(APP_URL . '/admin/settings.php');
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment_availability'])) {
-  verifyCsrf();
-  $enabled = ($_POST['paymongo_enabled'] ?? '0') === '1' ? '1' : '0';
-  setSetting('paymongo_enabled', $enabled);
-  auditLog(ROLE_ADMIN, currentUserId(), 'update_paymongo_availability', $enabled === '1' ? 'enabled' : 'paused');
-  flash('global', $enabled === '1' ? 'PayMongo checkout is enabled for new orders.' : 'PayMongo checkout is paused for new orders.', 'success');
   redirect(APP_URL . '/admin/settings.php');
 }
 
@@ -114,6 +123,7 @@ $onlineOrderingOpen = onlineOrderingEnabled();
 $oldInput     = getOldInput();
 $gcashName    = $oldInput['gcash_payment_name']   ?? gcashPaymentName();
 $gcashNumber  = $oldInput['gcash_payment_number'] ?? gcashPaymentNumber();
+$gcashQrKey   = trim((string) getSetting('gcash_qr_key', ''));
 
 $activeCashiers = (int) $db->query("SELECT COUNT(*) FROM cashiers WHERE is_active = 1 AND deleted_at IS NULL")->fetchColumn();
 $totalCashiers  = (int) $db->query("SELECT COUNT(*) FROM cashiers WHERE deleted_at IS NULL")->fetchColumn();
@@ -414,7 +424,7 @@ layoutHeader('Settings');
   </div>
   <?php showFlash('global'); ?>
 
-  <?php $paymongoConfigured = defined('PAYMONGO_SECRET_KEY') && trim((string) PAYMONGO_SECRET_KEY) !== ''; $paymongoEnabled = getSetting('paymongo_enabled', '1') === '1'; ?>
+  <?php $gcashSetupReady = gcashPaymentName() !== '' && gcashPaymentNumber() !== ''; ?>
   <div class="settings-overview" aria-label="Current store settings status">
     <div class="settings-overview-copy">
       <span class="settings-overview-icon"><i class="fa-solid fa-sliders" aria-hidden="true"></i></span>
@@ -422,7 +432,7 @@ layoutHeader('Settings');
     </div>
     <div class="settings-status-list">
       <span class="settings-status <?= $onlineOrderingOpen ? 'is-on' : 'is-off' ?>">Online orders <?= $onlineOrderingOpen ? 'open' : 'paused' ?></span>
-      <span class="settings-status <?= $paymongoConfigured && $paymongoEnabled ? 'is-on' : 'is-off' ?>">PayMongo <?= !$paymongoConfigured ? 'not configured' : ($paymongoEnabled ? 'available' : 'paused') ?></span>
+      <span class="settings-status <?= $gcashSetupReady ? 'is-on' : 'is-off' ?>">GCash recipient <?= $gcashSetupReady ? 'configured' : 'needs setup' ?></span>
     </div>
   </div>
 
@@ -475,54 +485,22 @@ layoutHeader('Settings');
   </div>
 
   <div class="settings-section">
-    <div class="settings-section-head"><span class="settings-section-icon"><i class="fa-solid fa-wallet"></i></span>
-      <div>
-        <h2>GCash payment recipient</h2>
-        <p class="sub">Customers use this account to pay for pre-orders. Verify the name and number carefully before saving.</p>
-      </div>
+    <div class="settings-section-head"><span class="settings-section-icon"><i class="fa-solid fa-qrcode"></i></span>
+      <div><h2>GCash payment details</h2><p class="sub">Set the merchant account name, number, and QR together. Students and faculty use these details to pay for preorders; the cashier still verifies each transaction in the merchant account.</p></div>
     </div>
     <div class="settings-section-body">
-      <form method="POST">
+      <?php if ($gcashQrKey && manualGcashImagePath($gcashQrKey, 'qr')): ?>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px"><img src="<?= APP_URL ?>/api/gcash-qr.php?v=<?= e(rawurlencode($gcashQrKey)) ?>" alt="Current Kapehan GCash merchant QR" style="width:180px;height:180px;object-fit:contain;border:1px solid var(--border-color);border-radius:12px;background:#fff;padding:8px"><span class="form-hint">Current QR shown in the student and faculty manual payment step.</span></div>
+      <?php else: ?><p class="form-hint" style="margin-bottom:16px">No merchant QR uploaded. Manual GCash checkout will continue showing the saved account name and number.</p><?php endif; ?>
+      <form method="POST" enctype="multipart/form-data">
         <?= csrfField() ?><input type="hidden" name="save_gcash" value="1">
         <div class="settings-grid">
-          <div class="form-group">
-            <label class="form-label" for="gcash-name">Account name</label>
-            <input id="gcash-name" type="text" name="gcash_payment_name" class="form-control" maxlength="100" required value="<?= e($gcashName) ?>" placeholder="e.g. Juan D.">
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="gcash-number">GCash number</label>
-            <input id="gcash-number" type="tel" name="gcash_payment_number" class="form-control" inputmode="numeric" required value="<?= e($gcashNumber) ?>" placeholder="09XXXXXXXXX">
-          </div>
+          <div class="form-group"><label class="form-label" for="gcash-name">Account name</label><input id="gcash-name" type="text" name="gcash_payment_name" class="form-control" maxlength="100" required value="<?= e($gcashName) ?>" placeholder="Name shown on the merchant account"></div>
+          <div class="form-group"><label class="form-label" for="gcash-number">GCash number</label><input id="gcash-number" type="tel" name="gcash_payment_number" class="form-control" inputmode="numeric" required value="<?= e($gcashNumber) ?>" placeholder="09XXXXXXXXX"></div>
+          <div class="form-group"><label class="form-label" for="gcash-qr-image"><?= $gcashQrKey ? 'Replace merchant QR image (optional)' : 'Upload merchant QR image (optional)' ?></label><input id="gcash-qr-image" type="file" name="gcash_qr_image" class="form-control" accept="image/png,image/jpeg,image/webp"><small class="form-hint">JPG, PNG, or WebP · up to 4 MB. Use the official merchant QR. Leave blank to keep the current QR.</small></div>
+          <div class="form-group"><label class="form-label" for="gcash-confirm-password">Admin password</label><input id="gcash-confirm-password" type="password" name="confirm_password" class="form-control" autocomplete="current-password" required placeholder="Confirm these payment details"></div>
         </div>
-        <div class="settings-confirm">
-          <div class="settings-confirm-title"><i class="fa-solid fa-shield-halved"></i> Confirm it’s you</div>
-          <p class="form-hint">Enter your admin password to protect changes to where customer payments are sent.</p>
-          <div class="form-group"><label class="form-label" for="gcash-confirm-password">Admin password</label><input id="gcash-confirm-password" type="password" name="confirm_password" class="form-control" autocomplete="current-password" required placeholder="Enter your password"></div>
-        </div>
-        <div class="settings-form-actions"><button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save payment recipient</button></div>
-      </form>
-    </div>
-  </div>
-
-  <div class="settings-section">
-    <div class="settings-section-head"><span class="settings-section-icon"><i class="fa-solid fa-toggle-on"></i></span>
-      <div>
-        <h2>Online GCash availability</h2>
-        <p class="sub">Pause PayMongo for new checkouts during maintenance. Existing payment sessions remain available so customers can finish or cancel them.</p>
-      </div>
-    </div>
-    <div class="settings-section-body">
-      <?php if (!$paymongoConfigured): ?>
-        <div class="alert alert-info mb-3"><i class="fa-solid fa-circle-info"></i><div>PayMongo is not configured with a secret key. Manual GCash remains the checkout method.</div></div>
-      <?php endif; ?>
-      <form method="POST">
-        <?= csrfField() ?><input type="hidden" name="save_payment_availability" value="1">
-        <input type="hidden" name="paymongo_enabled" value="0">
-        <label class="settings-toggle-card">
-          <input type="checkbox" name="paymongo_enabled" value="1" <?= $paymongoEnabled ? 'checked' : '' ?> <?= !$paymongoConfigured ? 'disabled' : '' ?>>
-          <span><strong>Accept new PayMongo checkouts</strong><small class="form-hint">When turned off, customers use the manual GCash flow. This does not change the status of orders already placed.</small></span>
-        </label>
-        <div class="settings-form-actions"><button type="submit" class="btn btn-primary" <?= !$paymongoConfigured ? 'disabled' : '' ?>><i class="fa-solid fa-floppy-disk"></i> Save payment availability</button></div>
+        <div class="settings-form-actions"><button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save GCash payment details</button></div>
       </form>
     </div>
   </div>

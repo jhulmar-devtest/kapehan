@@ -23,7 +23,7 @@ function cashDrawerExpectedAmount(PDO $db, int $drawerId, float $openingAmount, 
   $paymentSql = "SELECT COALESCE(SUM(p.amount_paid - p.change_given), 0)
                  FROM payments p
                  WHERE p.drawer_day_id = ? AND p.payment_method = 'cash'
-                   AND p.payment_status = 'paid'";
+                   AND p.payment_status IN ('paid','refunded')";
   $movementSql = "SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0)
                   FROM cash_drawer_movements WHERE drawer_day_id = ?";
   $paymentParams = [$drawerId];

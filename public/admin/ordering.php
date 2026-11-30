@@ -6,7 +6,7 @@ requireRole(ROLE_ADMIN);
 $db = Database::getInstance();
 
 /** Save recipe amounts and add-on assignments submitted with the product editor. */
-function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
+function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes, bool $hasSugar): void
 {
   $rawItemIds = $_POST['recipe_item_ids'] ?? [];
   $rawQuantities = $_POST['recipe_quantities'] ?? [];
@@ -91,6 +91,78 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
     }
   }
 
+  $sweetenerRows = [];
+  $enabledSweetness = [];
+  $sweetnessDefinitions = inventorySweetnessDefinitions();
+  if ($hasSugar) {
+    $rawEnabled = $_POST['setup_sweetness_enabled'] ?? [];
+    $rawSweeteners = $_POST['setup_sweetener_rows'] ?? [];
+    if (!isset($_POST['sweetness_setup_submitted']) || !is_array($rawEnabled) || !is_array($rawSweeteners)) {
+      throw new RuntimeException('Configure the sweetness options in Product Details before saving this product.');
+    }
+    foreach ($rawEnabled as $rawPercent) {
+      if (is_scalar($rawPercent) && preg_match('/^(0|25|50|75|100|120)$/', (string) $rawPercent)) $enabledSweetness[] = (int) $rawPercent;
+    }
+    $enabledSweetness = array_values(array_unique($enabledSweetness));
+    if (!$enabledSweetness) throw new RuntimeException('Select at least one sweetness level for this product.');
+
+    $seenSweeteners = [];
+    foreach ($rawSweeteners as $row) {
+      if (!is_array($row)) throw new RuntimeException('The sweetness recipe was not submitted correctly. Refresh the product form and try again.');
+      $itemRaw = $row['item_id'] ?? '';
+      $itemId = filter_var($itemRaw, FILTER_VALIDATE_INT);
+      if (!$itemId) {
+        $hasStrayValues = trim((string) ($row['dispense_label'] ?? '')) !== '' || trim((string) ($row['quantity_per_dispense'] ?? '')) !== ''
+          || !empty(array_filter(is_array($row['amounts'] ?? null) ? $row['amounts'] : [], static fn($value) => is_scalar($value) && trim((string) $value) !== ''));
+        if ($hasStrayValues) throw new RuntimeException('Choose an inventory item for each sweetness recipe row, or remove the empty row.');
+        continue;
+      }
+      if (!isset($inventoryById[$itemId]) || isset($seenSweeteners[$itemId])) throw new RuntimeException('Choose a valid, unique inventory sweetener for each row.');
+      $seenSweeteners[$itemId] = true;
+      $inventoryItem = $inventoryById[$itemId];
+      $recipeUnitRaw = $row['unit'] ?? '';
+      $recipeUnit = is_scalar($recipeUnitRaw) ? sanitizeString((string) $recipeUnitRaw, 20) : '';
+      if (!in_array($recipeUnit, inventoryCompatibleRecipeUnits($inventoryItem), true)) throw new RuntimeException('Choose a valid recipe measurement for each sweetener.');
+
+      $measureLabelRaw = $row['dispense_label'] ?? '';
+      $measureLabel = is_scalar($measureLabelRaw) ? trim(sanitizeString((string) $measureLabelRaw, 30)) : '';
+      $measureAmountRaw = $row['quantity_per_dispense'] ?? '';
+      $measureAmountRaw = is_scalar($measureAmountRaw) ? trim((string) $measureAmountRaw) : '';
+      $measureAmount = null;
+      if ($measureLabel !== '' || $measureAmountRaw !== '') {
+        if ($measureLabel === '' || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,29}$/u', $measureLabel)
+          || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $measureAmountRaw)
+          || (float) $measureAmountRaw <= 0 || (float) $measureAmountRaw > 999999999) {
+          throw new RuntimeException('A serving measure needs both a name (such as pump) and a positive amount in the selected recipe unit.');
+        }
+        $measureAmount = round((float) $measureAmountRaw, 3);
+        inventoryQuantityInStockUnit($db, $itemId, $measureAmount, $recipeUnit);
+      }
+
+      $rawAmounts = $row['amounts'] ?? [];
+      if (!is_array($rawAmounts)) throw new RuntimeException('Enter the amount for every enabled sweetness level.');
+      $amounts = [];
+      foreach ($sweetnessDefinitions as $percent => $_definition) {
+        $raw = $rawAmounts[(string) $percent] ?? '';
+        $raw = is_scalar($raw) ? trim((string) $raw) : '';
+        if ($raw === '' && !in_array($percent, $enabledSweetness, true)) $raw = '0';
+        if ($raw === '' || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $raw) || (float) $raw < 0 || (float) $raw > 999999999) {
+          throw new RuntimeException('Enter a valid amount (up to 3 decimals) for every enabled sweetness level. Disabled levels may be blank or 0.');
+        }
+        $amounts[$percent] = round((float) $raw, 3);
+        inventoryQuantityInStockUnit($db, $itemId, $amounts[$percent], $recipeUnit);
+      }
+      $sweetenerRows[] = [
+        'item_id' => $itemId,
+        'unit' => $recipeUnit,
+        'dispense_label' => $measureLabel !== '' ? $measureLabel : null,
+        'quantity_per_dispense' => $measureAmount,
+        'amounts' => $amounts,
+      ];
+    }
+    if (!$sweetenerRows) throw new RuntimeException('Add at least one inventory sweetener and set its quantity for the enabled levels.');
+  }
+
   // Replace the default recipe and currently active size overrides. Keep
   // inactive-size recipes so they are still available if that size is restored.
   $db->prepare("DELETE FROM product_ingredients WHERE product_id = ? AND size_label = ''")
@@ -105,6 +177,28 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes): void
   );
   foreach ($recipeRows as [$itemId, $sizeLabel, $amount, $recipeUnit]) {
     $insertRecipe->execute([$productId, $itemId, $sizeLabel, $recipeUnit, $amount]);
+  }
+
+  // Product setup edits the default sweetness recipe. Existing size-specific
+  // overrides remain intact and continue to take precedence for those sizes.
+  if ($hasSugar) {
+    $db->prepare("DELETE FROM product_sweetness_levels WHERE product_id = ? AND size_label = ''")
+      ->execute([$productId]);
+    $insertLevel = $db->prepare('INSERT INTO product_sweetness_levels (product_id,size_label,sweetness_percent,label,is_enabled,sort_order) VALUES (?,?,?,?,?,?)');
+    $insertSweetener = $db->prepare('INSERT INTO product_sweetness_recipes (sweetness_level_id,inventory_item_id,recipe_unit,dispense_label,quantity_per_dispense,quantity_per_drink) VALUES (?,?,?,?,?,?)');
+    $levelIds = [];
+    foreach ($sweetnessDefinitions as $percent => $definition) {
+      $insertLevel->execute([$productId, '', $percent, $definition['label'], in_array($percent, $enabledSweetness, true) ? 1 : 0, $definition['sort_order']]);
+      $levelIds[$percent] = (int) $db->lastInsertId();
+    }
+    foreach ($sweetenerRows as $sweetener) {
+      foreach ($sweetnessDefinitions as $percent => $_definition) {
+        $insertSweetener->execute([
+          $levelIds[$percent], $sweetener['item_id'], $sweetener['unit'], $sweetener['dispense_label'],
+          $sweetener['quantity_per_dispense'], $sweetener['amounts'][$percent],
+        ]);
+      }
+    }
   }
 
   $db->prepare('DELETE FROM product_addons WHERE product_id = ?')->execute([$productId]);
@@ -139,9 +233,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['size_action'])) {
       flash('global', 'Size label is required.', 'error');
     } elseif ($action === 'update') {
       $id = (int) ($_POST['size_id'] ?? 0);
-      $db->prepare(
-        "UPDATE size_options SET label=?, price_adjustment=?, sort_order=?, is_active=? WHERE id=?"
-      )->execute([$label, $adj, $sort, $active, $id]);
+      $db->prepare("UPDATE size_options SET label=?, price_adjustment=?, sort_order=?, is_active=? WHERE id=?")
+        ->execute([$label, $adj, $sort, $active, $id]);
       auditLog(ROLE_ADMIN, currentUserId(), 'update_size', 'size_options', $id);
       flash('global', 'Size option updated.', 'success');
     } else {
@@ -271,7 +364,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_product'])) {
     }
 
     if (isset($_POST['integrated_setup'])) {
-      adminSaveProductSetup($db, $savedProductId, (bool) $hasSizes);
+      adminSaveProductSetup($db, $savedProductId, (bool) $hasSizes, (bool) $hasSugar);
     }
     auditLog(ROLE_ADMIN, currentUserId(), $action, 'products', $savedProductId);
     $db->commit();
@@ -484,7 +577,6 @@ layoutHeader('Menu');
     <div class="page-header-title">Menu Management</div>
     <div class="page-header-sub">Manage products, categories, add-ons, and drink sizes.</div>
   </div>
-  <div class="page-header-actions"><a href="<?= APP_URL ?>/admin/archive.php" class="btn btn-ghost"><i class="fa-solid fa-box-archive"></i> Archive</a></div>
 </div>
 <?php showFlash('global'); ?>
 

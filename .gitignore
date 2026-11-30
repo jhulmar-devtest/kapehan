@@ -25,3 +25,7 @@ error_log
 
 # ── Private customer refund uploads ─────────────────────────────
 /storage/private/refund-qr/
+/database/exports/kapehan_amang_current.sql
+/storage/private/gcash-qr/
+/storage/private/payment-proofs/
+/config/secrets.master.php

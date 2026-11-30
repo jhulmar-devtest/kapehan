@@ -34,6 +34,7 @@ if (empty($ids)) {
 $db = Database::getInstance();
 $placeholders = implode(',', array_fill(0, count($ids), '?'));
 $sql = "SELECT o.id, o.status,
+               EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted,
                (p.gateway = 'paymongo' AND p.payment_status = 'pending' AND o.status = 'pending') AS awaiting_payment,
                (f.id IS NOT NULL) AS has_feedback
           FROM orders o LEFT JOIN payments p ON p.order_id = o.id
@@ -55,6 +56,7 @@ foreach ($rows as &$row) {
   }
   $row['awaiting_payment'] = (int) $row['awaiting_payment'] === 1;
   $row['has_feedback'] = (int) $row['has_feedback'] === 1;
+  $row['inventory_deducted'] = (int) $row['inventory_deducted'] === 1;
 }
 unset($row);
 
