@@ -47,12 +47,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_walkin_order']
     if ($existing->fetchColumn()) throw new RuntimeException('A cancellation record already exists for this order.');
 
     restoreInventoryForCancelledOrder($db, $orderId, ROLE_CASHIER, (int) currentUserId(), true);
-    $db->prepare('UPDATE orders SET status = ?, locked_by = NULL, locked_at = NULL, lock_expire_at = NULL WHERE id = ? AND status = ?')
-      ->execute([STATUS_CANCELLED, $orderId, STATUS_CLAIMED]);
-    if ($db->rowCount() !== 1) throw new RuntimeException('The order status changed. Refresh and review it before retrying.');
-    $db->prepare('UPDATE payments SET payment_status = ?, updated_at = NOW() WHERE order_id = ? AND payment_status = ?')
-      ->execute([PAY_STATUS_REFUNDED, $orderId, PAY_STATUS_PAID]);
-    if ($db->rowCount() !== 1) throw new RuntimeException('The payment status changed. Refresh and review it before retrying.');
+    $updateOrder = $db->prepare('UPDATE orders SET status = ?, locked_by = NULL, locked_at = NULL, lock_expire_at = NULL WHERE id = ? AND status = ?');
+    $updateOrder->execute([STATUS_CANCELLED, $orderId, STATUS_CLAIMED]);
+    if ($updateOrder->rowCount() !== 1) throw new RuntimeException('The order status changed. Refresh and review it before retrying.');
+    $updatePayment = $db->prepare('UPDATE payments SET payment_status = ?, updated_at = NOW() WHERE order_id = ? AND payment_status = ?');
+    $updatePayment->execute([PAY_STATUS_REFUNDED, $orderId, PAY_STATUS_PAID]);
+    if ($updatePayment->rowCount() !== 1) throw new RuntimeException('The payment status changed. Refresh and review it before retrying.');
 
     $recordReference = $cashPayment ? 'Cash refund at till' : $refundReference;
     $db->prepare(
