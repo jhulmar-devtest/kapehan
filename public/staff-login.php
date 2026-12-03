@@ -52,137 +52,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Staff Login — <?= APP_NAME ?></title>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>Admin Login — <?= APP_NAME ?></title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/variables.css">
+  <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/staff-auth.css?v=<?= (int) filemtime(__DIR__ . '/../assets/css/staff-auth.css') ?>">
   <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/password-toggle.css?v=<?= (int) filemtime(__DIR__ . '/../assets/css/password-toggle.css') ?>">
   <script src="<?= APP_URL ?>/../assets/js/password-toggle.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/password-toggle.js') ?>" defer></script>
-  <style>
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: 'DM Sans', system-ui, sans-serif;
-      background: var(--background-color);
-      color: var(--text-color);
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-
-    .card {
-      background: #fff;
-      border: 1px solid var(--border-color);
-      border-radius: 18px;
-      padding: 32px;
-      width: 100%;
-      max-width: 380px;
-    }
-
-    .card-icon {
-      width: 52px;
-      height: 52px;
-      border-radius: 14px;
-      background: var(--surface-raised);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 22px;
-      color: var(--text-secondary);
-      margin-bottom: 18px;
-    }
-
-    h1 {
-      font-size: 19px;
-      margin-bottom: 4px;
-    }
-
-    .subtitle {
-      font-size: 13.5px;
-      color: var(--text-muted);
-      margin-bottom: 22px;
-    }
-
-    label {
-      display: block;
-      font-size: 12.5px;
-      font-weight: 700;
-      margin: 14px 0 6px;
-      color: var(--text-secondary);
-    }
-
-    input {
-      width: 100%;
-      padding: 11px 13px;
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      font: inherit;
-    }
-
-    button {
-      width: 100%;
-      margin-top: 22px;
-      padding: 12px;
-      border: none;
-      border-radius: 10px;
-      background: var(--primary-color);
-      color: #fff;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    button:hover {
-      background: var(--primary-dark);
-    }
-
-    .error-box {
-      background: #fdecea;
-      color: #b3261e;
-      border-radius: 10px;
-      padding: 11px 14px;
-      font-size: 13.5px;
-      margin-bottom: 6px;
-    }
-
-    .back-link {
-      display: block;
-      text-align: center;
-      margin-top: 18px;
-      font-size: 13px;
-      color: var(--text-muted);
-    }
-  </style>
 </head>
 
-<body>
-  <form class="card" method="POST" action="<?= APP_URL ?>/staff-login.php">
-    <?= csrfField() ?>
-    <div class="card-icon"><i class="fa-solid fa-user-shield"></i></div>
-    <h1>Admin Login</h1>
-    <p class="subtitle">Cashiers: use the POS profile screen instead.</p>
+<body class="staff-auth-page">
+  <div class="staff-auth-layout">
+    <aside class="staff-auth-brand">
+      <a class="staff-auth-brand-link" href="<?= APP_URL ?>/menu.php">
+        <img src="<?= APP_URL ?>/../assets/images/logo.png" alt="">
+        <span class="staff-auth-brand-name"><strong><?= e(APP_NAME) ?></strong><span>EARIST Cavite Campus</span></span>
+      </a>
+      <div class="staff-auth-brand-copy">
+        <p class="staff-auth-eyebrow">Admin workspace</p>
+        <h2>Every order, insight, and detail in one place.</h2>
+        <p>Sign in to manage the menu, follow sales, and keep the café running smoothly.</p>
+      </div>
+      <div class="staff-auth-brand-footer"><i class="fa-solid fa-mug-hot" aria-hidden="true"></i> Swak sa Panlasa at Gawi ng Mag-aaral ni Amang</div>
+    </aside>
 
-    <?php if ($error): ?>
-      <div class="error-box"><?= e($error) ?></div>
-    <?php endif; ?>
+    <main class="staff-auth-main">
+      <div class="staff-auth-content">
+        <div class="staff-auth-kicker"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Secure staff access</div>
+        <h1>Welcome back</h1>
+        <p class="staff-auth-subtitle">Use your administrator account to continue.</p>
 
-    <label>Username</label>
-    <input type="text" name="username" required autofocus value="<?= e($_POST['username'] ?? '') ?>">
-    <label>Password</label>
-    <input type="password" name="password" required>
+        <form method="POST" action="<?= APP_URL ?>/staff-login.php">
+          <?= csrfField() ?>
+          <?php if ($error): ?>
+            <div class="staff-auth-error" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span><?= e($error) ?></span></div>
+          <?php endif; ?>
 
-    <button type="submit">Sign In</button>
-    <a href="<?= APP_URL ?>/cashier-select.php" class="back-link">Cashier? Go to POS profile screen &rarr;</a>
-    <a href="<?= APP_URL ?>/menu.php" class="back-link">&larr; Back to the shop</a>
-  </form>
+          <div class="staff-auth-field">
+            <label for="admin-username">Username</label>
+            <input id="admin-username" type="text" name="username" autocomplete="username" required autofocus value="<?= e($_POST['username'] ?? '') ?>">
+          </div>
+          <div class="staff-auth-field">
+            <label for="admin-password">Password</label>
+            <input id="admin-password" type="password" name="password" autocomplete="current-password" required>
+          </div>
+
+          <button class="staff-auth-submit" type="submit"><i class="fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i> Sign in to admin</button>
+        </form>
+
+        <nav class="staff-auth-links" aria-label="Other destinations">
+          <a class="staff-auth-switch" href="<?= APP_URL ?>/cashier-select.php"><i class="fa-solid fa-cash-register" aria-hidden="true"></i> Cashier? Choose your POS profile</a>
+          <a href="<?= APP_URL ?>/menu.php"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to the shop</a>
+        </nav>
+      </div>
+    </main>
+  </div>
 </body>
 
 </html>

@@ -304,13 +304,8 @@ layoutHeader('Settings');
     color: var(--text);
   }
 
-  /* Disable Microsoft Edge's built-in password reveal button */
-  input[type="password"]::-ms-reveal,
-  input[type="text"]::-ms-reveal {
-    display: none;
-  }
-
-  /* Also disable for webkit browsers' native reveal */
+  /* Hide WebKit's credential autofill control. Edge's password reveal
+     control is hidden globally in password-toggle.css. */
   input[type="password"]::-webkit-credentials-auto-fill-button,
   input[type="text"]::-webkit-credentials-auto-fill-button {
     display: none;

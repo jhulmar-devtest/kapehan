@@ -37,313 +37,139 @@ unset($_SESSION['pos_add_success']);
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>POS — Who's using this? — <?= APP_NAME ?></title>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <title>Cashier Sign In — <?= APP_NAME ?></title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/variables.css">
+  <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/staff-auth.css?v=<?= (int) filemtime(__DIR__ . '/../assets/css/staff-auth.css') ?>">
   <link rel="stylesheet" href="<?= APP_URL ?>/../assets/css/password-toggle.css?v=<?= (int) filemtime(__DIR__ . '/../assets/css/password-toggle.css') ?>">
   <script src="<?= APP_URL ?>/../assets/js/password-toggle.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/password-toggle.js') ?>" defer></script>
-  <style>
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
 
-    body {
-      font-family: 'DM Sans', system-ui, sans-serif;
-      background: var(--background-color);
-      color: var(--text-color);
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 32px 20px;
-    }
-
-    .heading {
-      text-align: center;
-      margin-bottom: 28px;
-    }
-
-    .heading h1 {
-      font-size: 22px;
-      margin-bottom: 4px;
-    }
-
-    .heading p {
-      font-size: 13.5px;
-      color: var(--text-muted);
-    }
-
-    .profile-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-      gap: 16px;
-      max-width: 640px;
-      width: 100%;
-    }
-
-    .profile-tile {
-      background: #fff;
-      border: 1px solid var(--border-color);
-      border-radius: 16px;
-      padding: 20px 12px;
-      text-align: center;
-      cursor: pointer;
-      transition: transform .15s ease, box-shadow .15s ease;
-    }
-
-    .profile-tile:hover {
-      transform: translateY(-3px);
-      box-shadow: var(--shadow-sm);
-    }
-
-    .avatar-circle {
-      width: 58px;
-      height: 58px;
-      border-radius: 50%;
-      background: var(--primary-subtle);
-      color: var(--primary-color);
-      font-weight: 800;
-      font-size: 22px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 10px;
-    }
-
-    .profile-name {
-      font-size: 13.5px;
-      font-weight: 600;
-    }
-
-    .add-tile {
-      border-style: dashed;
-      color: var(--text-muted);
-    }
-
-    .add-tile .avatar-circle {
-      background: var(--surface-raised);
-      color: var(--text-muted);
-      font-size: 24px;
-    }
-
-    .top-error {
-      background: #fdecea;
-      color: #b3261e;
-      border-radius: 10px;
-      padding: 11px 16px;
-      font-size: 13.5px;
-      margin-bottom: 18px;
-      max-width: 420px;
-      text-align: center;
-    }
-
-    .top-success {
-      background: #e7f6ec;
-      color: #1e7a3d;
-      border-radius: 10px;
-      padding: 11px 16px;
-      font-size: 13.5px;
-      margin-bottom: 18px;
-      max-width: 420px;
-      text-align: center;
-    }
-
-    .footer-link {
-      margin-top: 26px;
-      font-size: 13px;
-      color: var(--text-muted);
-    }
-
-    .footer-link a {
-      color: var(--text-secondary);
-      text-decoration: underline;
-    }
-
-    /* modals */
-    .modal-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, .4);
-      z-index: 400;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-
-    .modal-overlay[hidden] {
-      display: none;
-    }
-
-    .modal-box {
-      background: #fff;
-      border-radius: 18px;
-      max-width: 380px;
-      width: 100%;
-      padding: 28px;
-      position: relative;
-    }
-
-    .modal-close {
-      position: absolute;
-      top: 14px;
-      right: 14px;
-      background: none;
-      border: none;
-      font-size: 22px;
-      cursor: pointer;
-      color: var(--text-muted);
-    }
-
-    .modal-box h2 {
-      font-size: 18px;
-      margin-bottom: 4px;
-    }
-
-    .modal-box .sub {
-      font-size: 13px;
-      color: var(--text-muted);
-      margin-bottom: 18px;
-    }
-
-    label {
-      display: block;
-      font-size: 12.5px;
-      font-weight: 700;
-      margin: 12px 0 6px;
-      color: var(--text-secondary);
-    }
-
-    input {
-      width: 100%;
-      padding: 11px 13px;
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      font: inherit;
-    }
-
-    button.submit-btn {
-      width: 100%;
-      margin-top: 20px;
-      padding: 12px;
-      border: none;
-      border-radius: 10px;
-      background: var(--primary-color);
-      color: #fff;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    button.submit-btn:hover {
-      background: var(--primary-dark);
-    }
-
-    .divider {
-      border: none;
-      border-top: 1px solid var(--border-color);
-      margin: 18px 0 10px;
-    }
-
-    .divider-label {
-      font-size: 11.5px;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: .04em;
-      margin-bottom: 6px;
-    }
-  </style>
 </head>
 
-<body>
-
-  <div class="heading">
-    <h1>Who's using this?</h1>
-    <p>Tap your profile to sign in to the POS.</p>
-  </div>
-
-  <?php if ($loginError): ?><div class="top-error"><?= e($loginError) ?></div><?php endif; ?>
-  <?php if ($addError): ?><div class="top-error"><?= e($addError) ?></div><?php endif; ?>
-  <?php if ($addSuccess): ?><div class="top-success"><?= e($addSuccess) ?></div><?php endif; ?>
-
-  <div class="profile-grid">
-    <?php foreach ($cashiers as $c): ?>
-      <div class="profile-tile" onclick="openPasswordModal(<?= $c['id'] ?>, <?= htmlspecialchars(json_encode($c['full_name'])) ?>)">
-        <div class="avatar-circle"><?= strtoupper(substr($c['full_name'], 0, 1)) ?></div>
-        <div class="profile-name"><?= e($c['full_name']) ?></div>
+<body class="staff-auth-page staff-auth-cashier">
+  <div class="staff-auth-layout">
+    <aside class="staff-auth-brand">
+      <a class="staff-auth-brand-link" href="<?= APP_URL ?>/menu.php">
+        <img src="<?= APP_URL ?>/../assets/images/logo.png" alt="">
+        <span class="staff-auth-brand-name"><strong><?= e(APP_NAME) ?></strong><span>EARIST Cavite Campus</span></span>
+      </a>
+      <div class="staff-auth-brand-copy">
+        <p class="staff-auth-eyebrow">Point of sale</p>
+        <h2>Ready for the next order.</h2>
+        <p>Choose your cashier profile to continue to the counter workspace.</p>
       </div>
-    <?php endforeach; ?>
-    <div class="profile-tile add-tile" onclick="openAddModal()">
-      <div class="avatar-circle"><i class="fa-solid fa-plus"></i></div>
-      <div class="profile-name">Add Cashier</div>
-    </div>
-  </div>
+      <div class="staff-auth-brand-footer"><i class="fa-solid fa-cup-straw" aria-hidden="true"></i> Fast service, made with care</div>
+    </aside>
 
-  <div class="footer-link">
-    <a href="<?= APP_URL ?>/staff-login.php">Admin login</a> &nbsp;&middot;&nbsp;
-    <a href="<?= APP_URL ?>/menu.php">Back to the shop</a>
+    <main class="staff-auth-main">
+      <section class="staff-auth-content cashier-auth-content" aria-labelledby="cashierSignInTitle">
+        <div class="staff-auth-kicker"><i class="fa-solid fa-user-check" aria-hidden="true"></i> Cashier access</div>
+        <div class="cashier-auth-header-row">
+          <div>
+            <h1 id="cashierSignInTitle">Choose your profile</h1>
+            <p class="staff-auth-subtitle">Select your name, then enter your password.</p>
+          </div>
+          <span class="cashier-auth-count"><i class="fa-solid fa-users" aria-hidden="true"></i><?= count($cashiers) ?> active cashier<?= count($cashiers) === 1 ? '' : 's' ?></span>
+        </div>
+
+        <?php if ($loginError): ?><div class="staff-auth-error" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span><?= e($loginError) ?></span></div><?php endif; ?>
+        <?php if ($addError): ?><div class="staff-auth-error" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span><?= e($addError) ?></span></div><?php endif; ?>
+        <?php if ($addSuccess): ?><div class="staff-auth-success" role="status"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span><?= e($addSuccess) ?></span></div><?php endif; ?>
+
+        <div class="staff-auth-profile-grid">
+          <?php if (!$cashiers): ?>
+            <div class="staff-auth-empty"><i class="fa-solid fa-user-slash" aria-hidden="true"></i> No cashier profiles yet. An administrator can add one here.</div>
+          <?php endif; ?>
+          <?php foreach ($cashiers as $c): ?>
+            <button class="staff-auth-profile" type="button" onclick="openPasswordModal(<?= (int) $c['id'] ?>, <?= htmlspecialchars(json_encode($c['full_name'])) ?>)">
+              <span class="staff-auth-avatar" aria-hidden="true"><?= e(strtoupper(substr($c['full_name'], 0, 1))) ?></span>
+              <span class="staff-auth-profile-name"><?= e($c['full_name']) ?></span>
+              <span class="staff-auth-profile-hint">Tap to sign in</span>
+            </button>
+          <?php endforeach; ?>
+          <button class="staff-auth-profile staff-auth-profile-add" type="button" onclick="openAddModal()">
+            <span class="staff-auth-avatar" aria-hidden="true"><i class="fa-solid fa-plus"></i></span>
+            <span class="staff-auth-profile-name">Add cashier</span>
+            <span class="staff-auth-profile-hint">Admin verification required</span>
+          </button>
+        </div>
+
+        <nav class="staff-auth-cashier-links" aria-label="Other destinations">
+          <a href="<?= APP_URL ?>/staff-login.php"><i class="fa-solid fa-user-shield" aria-hidden="true"></i> Admin login</a>
+          <a href="<?= APP_URL ?>/menu.php"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to the shop</a>
+        </nav>
+      </section>
+    </main>
   </div>
 
   <!-- Password modal -->
-  <div class="modal-overlay" id="pwModal" hidden>
-    <form class="modal-box" method="POST" action="<?= APP_URL ?>/api/cashier-login.php">
+  <div class="modal-overlay staff-auth-modal-overlay" id="pwModal" role="presentation" hidden>
+    <form class="modal-box staff-auth-modal" method="POST" action="<?= APP_URL ?>/api/cashier-login.php" role="dialog" aria-modal="true" aria-labelledby="pwModalName">
       <?= csrfField() ?>
-      <button type="button" class="modal-close" onclick="closeModal('pwModal')">&times;</button>
+      <button type="button" class="staff-auth-modal-close" aria-label="Close sign-in" onclick="closeModal('pwModal')">&times;</button>
       <h2 id="pwModalName">&nbsp;</h2>
       <p class="sub">Enter your password to continue.</p>
       <input type="hidden" name="cashier_id" id="pwCashierId">
-      <label>Password</label>
-      <input type="password" name="password" required autofocus>
-      <button type="submit" class="submit-btn">Sign In</button>
+      <label for="cashierPassword">Password</label>
+      <input id="cashierPassword" type="password" name="password" autocomplete="current-password" required>
+      <button type="submit" class="staff-auth-submit"><i class="fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i> Sign in to POS</button>
     </form>
   </div>
 
   <!-- Add cashier modal -->
-  <div class="modal-overlay" id="addModal" hidden>
-    <form class="modal-box" method="POST" action="<?= APP_URL ?>/api/add-cashier.php">
+  <div class="modal-overlay staff-auth-modal-overlay" id="addModal" role="presentation" hidden>
+    <form class="modal-box staff-auth-modal" method="POST" action="<?= APP_URL ?>/api/add-cashier.php" role="dialog" aria-modal="true" aria-labelledby="addCashierTitle">
       <?= csrfField() ?>
-      <button type="button" class="modal-close" onclick="closeModal('addModal')">&times;</button>
-      <h2>Add Cashier</h2>
+      <button type="button" class="staff-auth-modal-close" aria-label="Close add cashier" onclick="closeModal('addModal')">&times;</button>
+      <h2 id="addCashierTitle">Add cashier profile</h2>
       <p class="sub">New profile details:</p>
-      <label>Full Name</label>
-      <input type="text" name="full_name" required>
-      <label>Username</label>
-      <input type="text" name="username" required>
-      <label>Password</label>
-      <input type="password" name="password" required minlength="8" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[\p{P}\p{S}]).{8,}" title="Use at least 8 characters with a lowercase letter, uppercase letter, number, and special character.">
+      <label for="newCashierName">Full name</label>
+      <input id="newCashierName" type="text" name="full_name" autocomplete="name" required>
+      <label for="newCashierUsername">Username</label>
+      <input id="newCashierUsername" type="text" name="username" autocomplete="username" required>
+      <label for="newCashierPassword">Password</label>
+      <input id="newCashierPassword" type="password" name="password" autocomplete="new-password" required minlength="8" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[\p{P}\p{S}]).{8,}" title="Use at least 8 characters with a lowercase letter, uppercase letter, number, and special character.">
 
-      <hr class="divider">
-      <div class="divider-label">Admin verification required</div>
-      <label>Admin Username</label>
-      <input type="text" name="admin_username" required>
-      <label>Admin Password</label>
-      <input type="password" name="admin_password" required>
+      <hr class="staff-auth-divider">
+      <div class="staff-auth-divider-label">Verify with an administrator</div>
+      <label for="verifyAdminUsername">Admin username</label>
+      <input id="verifyAdminUsername" type="text" name="admin_username" autocomplete="username" required>
+      <label for="verifyAdminPassword">Admin password</label>
+      <input id="verifyAdminPassword" type="password" name="admin_password" autocomplete="current-password" required>
 
-      <button type="submit" class="submit-btn">Create Cashier Account</button>
+      <button type="submit" class="staff-auth-submit"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Create cashier profile</button>
     </form>
   </div>
 
   <script>
+    let modalTrigger = null;
+
     function openPasswordModal(id, name) {
+      modalTrigger = document.activeElement;
       document.getElementById('pwCashierId').value = id;
       document.getElementById('pwModalName').textContent = name;
       document.getElementById('pwModal').hidden = false;
-      document.getElementById('pwModal').querySelector('input[name=password]').focus();
+      document.getElementById('cashierPassword').focus();
     }
 
     function openAddModal() {
+      modalTrigger = document.activeElement;
       document.getElementById('addModal').hidden = false;
+      document.getElementById('newCashierName').focus();
     }
 
     function closeModal(id) {
       document.getElementById(id).hidden = true;
+      if (modalTrigger && typeof modalTrigger.focus === 'function') modalTrigger.focus();
     }
+
+    document.addEventListener('keydown', function(event) {
+      if (event.key === 'Escape') {
+        if (!document.getElementById('pwModal').hidden) closeModal('pwModal');
+        else if (!document.getElementById('addModal').hidden) closeModal('addModal');
+      }
+    });
   </script>
 </body>
 
