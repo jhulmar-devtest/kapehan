@@ -90,9 +90,13 @@ $records = $db->query($queries[$type])->fetchAll(PDO::FETCH_ASSOC);
 $counts = [];
 foreach ($types as $key => $_label) {
   $tableAndColumn = [
-    'products' => ['products', 'archived_at'], 'menu_categories' => ['categories', 'archived_at'],
-    'inventory_items' => ['inventory_items', 'archived_at'], 'inventory_categories' => ['inventory_categories', 'archived_at'],
-    'drink_sizes' => ['size_options', 'archived_at'], 'addons' => ['addons', 'archived_at'], 'cashiers' => ['cashiers', 'deleted_at'],
+    'products' => ['products', 'archived_at'],
+    'menu_categories' => ['categories', 'archived_at'],
+    'inventory_items' => ['inventory_items', 'archived_at'],
+    'inventory_categories' => ['inventory_categories', 'archived_at'],
+    'drink_sizes' => ['size_options', 'archived_at'],
+    'addons' => ['addons', 'archived_at'],
+    'cashiers' => ['cashiers', 'deleted_at'],
   ][$key];
   $count = $db->query('SELECT COUNT(*) FROM `' . $tableAndColumn[0] . '` WHERE `' . $tableAndColumn[1] . '` IS NOT NULL')->fetchColumn();
   $counts[$key] = (int) $count;
@@ -101,43 +105,106 @@ foreach ($types as $key => $_label) {
 layoutHeader('Archive');
 ?>
 <div class="page-header">
-  <div><div class="page-header-title">Archive</div><div class="page-header-sub">Restore products and settings that were removed from active pages.</div></div>
+  <div>
+    <div class="page-header-title">Archive</div>
+    <div class="page-header-sub">Restore products and settings that were removed from active pages.</div>
+  </div>
   <div class="page-header-actions"><a href="<?= APP_URL ?>/admin/ordering.php" class="btn btn-ghost"><i class="fa-solid fa-arrow-left"></i> Back to management</a></div>
 </div>
 <?php showFlash('global'); ?>
 <style>
-  .archive-tabs{display:flex;gap:8px;overflow:auto;padding:4px 2px 14px;margin-bottom:4px}
-  .archive-tab{flex:none;padding:9px 12px;border:1px solid var(--border-color);border-radius:999px;background:var(--surface-color);color:var(--text-secondary);text-decoration:none;font-size:.83rem;font-weight:700}
-  .archive-tab.active{border-color:var(--primary-color);background:var(--primary-subtle);color:var(--primary-color)}
-  .archive-count{margin-left:5px;opacity:.72;font-variant-numeric:tabular-nums}
-  .archive-table-wrap{overflow-x:auto}
-  .archive-empty{text-align:center;padding:44px 20px;color:var(--text-muted)}
-  .archive-empty i{display:block;margin-bottom:10px;color:var(--primary-color);font-size:1.8rem}
+  .archive-tabs {
+    display: flex;
+    gap: 8px;
+    overflow: auto;
+    padding: 4px 2px 14px;
+    margin-bottom: 4px
+  }
+
+  .archive-tab {
+    flex: none;
+    padding: 9px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: var(--surface-color);
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: .83rem;
+    font-weight: 700
+  }
+
+  .archive-tab.active {
+    border-color: var(--primary-color);
+    background: var(--primary-subtle);
+    color: var(--primary-color)
+  }
+
+  .archive-count {
+    margin-left: 5px;
+    opacity: .72;
+    font-variant-numeric: tabular-nums
+  }
+
+  .archive-table-wrap {
+    overflow-x: auto
+  }
+
+  .archive-empty {
+    text-align: center;
+    padding: 44px 20px;
+    color: var(--text-muted)
+  }
+
+  .archive-empty i {
+    display: block;
+    margin-bottom: 10px;
+    color: var(--primary-color);
+    font-size: 1.8rem
+  }
 </style>
 <nav class="archive-tabs" aria-label="Archived record types">
   <?php foreach ($types as $key => $label): ?><a class="archive-tab <?= $key === $type ? 'active' : '' ?>" href="<?= APP_URL ?>/admin/archive.php?type=<?= e($key) ?>"><?= e($label) ?><span class="archive-count"><?= $counts[$key] ?></span></a><?php endforeach; ?>
 </nav>
 <div class="card">
-  <div class="card-header"><div class="card-title"><?= e($types[$type]) ?></div><span class="text-muted"><?= count($records) ?> archived</span></div>
+  <div class="card-header">
+    <div class="card-title"><?= e($types[$type]) ?></div><span class="text-muted"><?= count($records) ?> archived</span>
+  </div>
   <?php if (!$records): ?>
     <div class="archive-empty"><i class="fa-solid fa-box-open"></i>Nothing in this archive category.</div>
   <?php else: ?>
-    <div class="archive-table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Group / details</th><th>Archived</th><th>Action</th></tr></thead><tbody>
-      <?php foreach ($records as $record):
-        $name = $record['name'] ?? $record['full_name'] ?? 'Unnamed record';
-        $detail = $record['group_name'] ?? '';
-        if ($type === 'drink_sizes') $detail = 'Price adjustment: ' . peso($record['price_adjustment']);
-        elseif ($type === 'addons') $detail = trim(($record['group_name'] ?? '') . ' · ' . peso($record['price']));
-        elseif ($type === 'cashiers') $detail = 'Username: ' . ($record['username'] ?? '—');
-        elseif ($type === 'inventory_categories') $detail = number_format((int) $record['item_count']) . ' archived stock items';
-        $canRestore = !($type === 'cashiers' && str_starts_with((string) ($record['username'] ?? ''), '__deleted_cashier_'));
-      ?>
-        <tr><td><strong><?= e($name) ?></strong></td><td><?= e($detail ?: '—') ?></td><td><?= e(date('M j, Y g:i A', strtotime($record['archived_at']))) ?></td><td>
-          <?php if ($canRestore): ?><form method="POST" data-confirm-message="<?= e('Restore ' . $name . '?') ?>" data-confirm-title="Restore record?" data-confirm-button="Restore" data-confirm-icon="fa-rotate-left" data-confirm-icon-color="success"><?= csrfField() ?><input type="hidden" name="type" value="<?= e($type) ?>"><input type="hidden" name="record_id" value="<?= (int) $record['id'] ?>"><button class="btn btn-sm btn-primary" name="restore" value="1" type="submit"><i class="fa-solid fa-rotate-left"></i> Restore</button></form>
-          <?php else: ?><span class="text-muted" title="The old login credentials were removed before reversible archiving was added.">Cannot restore</span><?php endif; ?>
-        </td></tr>
-      <?php endforeach; ?>
-    </tbody></table></div>
+    <div class="archive-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Group / details</th>
+            <th>Archived</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <?php foreach ($records as $record):
+            $name = $record['name'] ?? $record['full_name'] ?? 'Unnamed record';
+            $detail = $record['group_name'] ?? '';
+            if ($type === 'drink_sizes') $detail = 'Price adjustment: ' . peso($record['price_adjustment']);
+            elseif ($type === 'addons') $detail = trim(($record['group_name'] ?? '') . ' · ' . peso($record['price']));
+            elseif ($type === 'cashiers') $detail = 'Username: ' . ($record['username'] ?? '—');
+            elseif ($type === 'inventory_categories') $detail = number_format((int) $record['item_count']) . ' archived stock items';
+            $canRestore = !($type === 'cashiers' && str_starts_with((string) ($record['username'] ?? ''), '__deleted_cashier_'));
+          ?>
+            <tr>
+              <td><strong><?= e($name) ?></strong></td>
+              <td><?= e($detail ?: '—') ?></td>
+              <td><?= e(date('M j, Y g:i A', strtotime($record['archived_at']))) ?></td>
+              <td>
+                <?php if ($canRestore): ?><form method="POST" data-confirm-message="<?= e('Restore ' . $name . '?') ?>" data-confirm-title="Restore record?" data-confirm-button="Restore" data-confirm-icon="fa-rotate-left" data-confirm-icon-color="success"><?= csrfField() ?><input type="hidden" name="type" value="<?= e($type) ?>"><input type="hidden" name="record_id" value="<?= (int) $record['id'] ?>"><button class="btn btn-sm btn-primary" name="restore" value="1" type="submit"><i class="fa-solid fa-rotate-left"></i> Restore</button></form>
+                <?php else: ?><span class="text-muted" title="The old login credentials were removed before reversible archiving was added.">Cannot restore</span><?php endif; ?>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
   <?php endif; ?>
 </div>
 <?php layoutFooter(); ?>

@@ -1194,7 +1194,9 @@ layoutHeader('Loyalty');
                   </form>
                 </td>
               </tr><?php endforeach; ?>
-            <tr id="rewardNoResults" hidden><td colspan="3" class="loyalty-empty">No drinks match those filters.</td></tr>
+            <tr id="rewardNoResults" hidden>
+              <td colspan="3" class="loyalty-empty">No drinks match those filters.</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -1252,8 +1254,8 @@ layoutHeader('Loyalty');
       const selectedStatus = status.value;
       let visible = 0;
       rows.forEach((row) => {
-        const matches = row.dataset.name.includes(query)
-          && (selectedStatus === 'all' || row.dataset.status === selectedStatus);
+        const matches = row.dataset.name.includes(query) &&
+          (selectedStatus === 'all' || row.dataset.status === selectedStatus);
         row.hidden = !matches;
         if (matches) visible += 1;
       });

@@ -135,11 +135,21 @@ $periodNet = $periodTotal - $periodRefunds;
 // Compare with the immediately preceding period of the same length.
 $previousPeriodStart = clone $now;
 switch ($period) {
-  case 'weekly': $previousPeriodStart->modify('-1 week'); break;
-  case 'monthly': $previousPeriodStart->modify('-1 month'); break;
-  case 'quarterly': $previousPeriodStart->modify('-3 months'); break;
-  case 'yearly': $previousPeriodStart->modify('-1 year'); break;
-  default: $previousPeriodStart->modify('-1 day'); break;
+  case 'weekly':
+    $previousPeriodStart->modify('-1 week');
+    break;
+  case 'monthly':
+    $previousPeriodStart->modify('-1 month');
+    break;
+  case 'quarterly':
+    $previousPeriodStart->modify('-3 months');
+    break;
+  case 'yearly':
+    $previousPeriodStart->modify('-1 year');
+    break;
+  default:
+    $previousPeriodStart->modify('-1 day');
+    break;
 }
 $previousPeriodEnd = (clone $now)->modify('-1 second');
 $previousRangeStart = $previousPeriodStart->format('Y-m-d 00:00:00');
@@ -458,7 +468,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     line-height: 1.5;
   }
 
-  .sales-zero-note > i {
+  .sales-zero-note>i {
     margin-top: 2px;
     color: var(--accent-dark);
   }
@@ -674,10 +684,21 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     text-transform: capitalize;
   }
 
-  .payment-status-tag.paid { color: var(--status-paid); }
-  .payment-status-tag.pending { color: var(--status-pending); }
-  .payment-status-tag.refunded { color: var(--status-refunded); }
-  .payment-status-tag.failed { color: var(--status-cancelled); }
+  .payment-status-tag.paid {
+    color: var(--status-paid);
+  }
+
+  .payment-status-tag.pending {
+    color: var(--status-pending);
+  }
+
+  .payment-status-tag.refunded {
+    color: var(--status-refunded);
+  }
+
+  .payment-status-tag.failed {
+    color: var(--status-cancelled);
+  }
 
   @media (max-width: 560px) {
     .mini-stats {
@@ -1133,7 +1154,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
   <div class="sales-activity-head">
     <div>
       <h2 class="sales-activity-title" id="salesActivityTitle">Sales activity by weekday</h2>
-    <p class="sales-page-subtitle">Average gross paid order totals per calendar day · 28-day window</p>
+      <p class="sales-page-subtitle">Average gross paid order totals per calendar day · 28-day window</p>
     </div>
     <nav class="activity-window-nav" aria-label="Browse sales activity periods">
       <a class="activity-window-step" href="?period=<?= e($period) ?>&amp;offset=<?= $offset ?>&amp;activity_offset=<?= min($activityMaxOffset, $activityOffset + 1) ?>" aria-label="Previous 28-day period" aria-disabled="<?= $activityOffset >= $activityMaxOffset ? 'true' : 'false' ?>" <?= $activityOffset >= $activityMaxOffset ? 'tabindex="-1"' : '' ?>><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>
@@ -1148,7 +1169,7 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
       <span><strong>Busiest:</strong> <?= e($busiestWeekday['name']) ?> · <?= peso($busiestWeekday['sales']) ?>/day</span>
       <span><strong>Slowest:</strong> <?= e($slowestWeekday['name']) ?> · <?= peso($slowestWeekday['sales']) ?>/day</span>
     <?php else: ?>
-    <span><strong>No confirmed payments recorded</strong> in this 28-day period.</span>
+      <span><strong>No confirmed payments recorded</strong> in this 28-day period.</span>
     <?php endif; ?>
     <span><strong>Days with payments:</strong> <?= $daysWithOrders ?> of 28</span>
   </div>
@@ -1160,7 +1181,9 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
       ?>
         <div class="weekday-column" role="group" aria-label="<?= e($weekday['name']) ?> average sales <?= e(peso($weekday['sales'])) ?> per day, <?= number_format($weekday['orders'], 1) ?> orders per day">
           <span class="weekday-sales"><?= peso($weekday['sales']) ?></span>
-          <div class="weekday-track" aria-hidden="true"><div class="weekday-bar<?= $busiestWeekday && $weekday['name'] === $busiestWeekday['name'] && $daysWithOrders > 0 ? ' peak' : '' ?>" style="height:<?= $barHeight ?>%"></div></div>
+          <div class="weekday-track" aria-hidden="true">
+            <div class="weekday-bar<?= $busiestWeekday && $weekday['name'] === $busiestWeekday['name'] && $daysWithOrders > 0 ? ' peak' : '' ?>" style="height:<?= $barHeight ?>%"></div>
+          </div>
           <span class="weekday-name"><?= e(substr($weekday['name'], 0, 3)) ?></span>
           <span class="weekday-orders"><?= number_format($weekday['orders'], 1) ?> orders/day</span>
         </div>
@@ -1251,21 +1274,24 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
     <p class="sales-mix-subtitle">Share of gross paid order totals · <?= e($periodLabel) ?></p>
     <?php if ($paymentMix): ?><div class="sales-mix-chart"><canvas id="paymentMixChart" role="img" aria-label="Paid sales breakdown by payment method"></canvas></div><?php else: ?><p class="sales-chart-note">No confirmed paid sales in this period yet.</p><?php endif; ?>
     <p class="sales-mix-interpretation"><?= $paymentMixSummary ?></p>
-    <ul class="sales-mix-list"><?php $paymentMixTotal = array_sum(array_map(static fn($r) => (float) $r['amount'], $paymentMix)); foreach ($paymentMix as $mix): ?><li><span><?= e($mix['label']) ?> · <?= (int) $mix['order_count'] ?> orders</span><strong><?= peso($mix['amount']) ?> · <?= $paymentMixTotal > 0 ? (int) round(((float) $mix['amount'] / $paymentMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
+    <ul class="sales-mix-list"><?php $paymentMixTotal = array_sum(array_map(static fn($r) => (float) $r['amount'], $paymentMix));
+                                foreach ($paymentMix as $mix): ?><li><span><?= e($mix['label']) ?> · <?= (int) $mix['order_count'] ?> orders</span><strong><?= peso($mix['amount']) ?> · <?= $paymentMixTotal > 0 ? (int) round(((float) $mix['amount'] / $paymentMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
   </article>
   <article class="sales-mix-card">
     <h3 class="sales-mix-title">Paid sales by order type</h3>
     <p class="sales-mix-subtitle">Share of gross paid order totals · <?= e($periodLabel) ?></p>
     <?php if ($orderTypeMix): ?><div class="sales-mix-chart"><canvas id="orderTypeMixChart" role="img" aria-label="Paid sales breakdown by order type"></canvas></div><?php else: ?><p class="sales-chart-note">No confirmed paid sales in this period yet.</p><?php endif; ?>
     <p class="sales-mix-interpretation"><?= $orderTypeMixSummary ?></p>
-    <ul class="sales-mix-list"><?php $orderTypeMixTotal = array_sum(array_map(static fn($r) => (float) $r['amount'], $orderTypeMix)); foreach ($orderTypeMix as $mix): ?><li><span><?= e(ucfirst(str_replace('-', ' ', $mix['label']))) ?> · <?= (int) $mix['order_count'] ?> orders</span><strong><?= peso($mix['amount']) ?> · <?= $orderTypeMixTotal > 0 ? (int) round(((float) $mix['amount'] / $orderTypeMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
+    <ul class="sales-mix-list"><?php $orderTypeMixTotal = array_sum(array_map(static fn($r) => (float) $r['amount'], $orderTypeMix));
+                                foreach ($orderTypeMix as $mix): ?><li><span><?= e(ucfirst(str_replace('-', ' ', $mix['label']))) ?> · <?= (int) $mix['order_count'] ?> orders</span><strong><?= peso($mix['amount']) ?> · <?= $orderTypeMixTotal > 0 ? (int) round(((float) $mix['amount'] / $orderTypeMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
   </article>
   <article class="sales-mix-card">
     <h3 class="sales-mix-title">Items sold by category</h3>
     <p class="sales-mix-subtitle">Share of units in paid orders · <?= e($periodLabel) ?></p>
     <?php if ($categoryMix): ?><div class="sales-mix-chart"><canvas id="categoryMixChart" role="img" aria-label="Units sold breakdown by product category"></canvas></div><?php else: ?><p class="sales-chart-note">No items from paid orders in this period yet.</p><?php endif; ?>
     <p class="sales-mix-interpretation"><?= $categoryMixSummary ?></p>
-    <ul class="sales-mix-list"><?php $categoryMixTotal = array_sum(array_map(static fn($r) => (int) $r['units'], $categoryMix)); foreach ($categoryMix as $mix): ?><li><span><?= e($mix['label']) ?></span><strong><?= (int) $mix['units'] ?> units · <?= $categoryMixTotal > 0 ? (int) round(((int) $mix['units'] / $categoryMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
+    <ul class="sales-mix-list"><?php $categoryMixTotal = array_sum(array_map(static fn($r) => (int) $r['units'], $categoryMix));
+                                foreach ($categoryMix as $mix): ?><li><span><?= e($mix['label']) ?></span><strong><?= (int) $mix['units'] ?> units · <?= $categoryMixTotal > 0 ? (int) round(((int) $mix['units'] / $categoryMixTotal) * 100) : 0 ?>%</strong></li><?php endforeach; ?></ul>
   </article>
 </section>
 
@@ -1321,20 +1347,20 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
   <div class="transactions-mobile">
     <?php if (empty($recentOrders)): ?>
       <div class="transaction-card" style="display:block;text-align:center;color:var(--text-muted)">No orders yet.</div>
-    <?php else: foreach ($recentOrders as $o): ?>
-      <article class="transaction-card">
-        <div class="transaction-number"><code><?= e($o['order_number']) ?></code></div>
-        <div class="transaction-total"><?= peso($o['total_amount']) ?></div>
-        <div class="transaction-customer"><?= e($o['customer']) ?></div>
-        <div class="transaction-meta">
-          <span><?= e(ucfirst(str_replace('-', ' ', $o['order_type']))) ?></span>
-          <span aria-hidden="true">·</span>
-          <span><?= e($o['payment_method'] ?? '—') ?> · <?= e($o['payment_status'] ?? 'unavailable') ?></span>
-          <span class="badge badge-<?= e($o['status']) ?>"><?= e(ucfirst($o['status'])) ?></span>
-          <time datetime="<?= e(date(DATE_ATOM, strtotime($o['created_at']))) ?>">Placed <?= e(date('M j, g:i A', strtotime($o['created_at']))) ?></time>
-          <?php if (!empty($o['paid_at'])): ?><time datetime="<?= e(date(DATE_ATOM, strtotime($o['paid_at']))) ?>">Paid <?= e(date('M j, g:i A', strtotime($o['paid_at']))) ?></time><?php endif; ?>
-        </div>
-      </article>
+      <?php else: foreach ($recentOrders as $o): ?>
+        <article class="transaction-card">
+          <div class="transaction-number"><code><?= e($o['order_number']) ?></code></div>
+          <div class="transaction-total"><?= peso($o['total_amount']) ?></div>
+          <div class="transaction-customer"><?= e($o['customer']) ?></div>
+          <div class="transaction-meta">
+            <span><?= e(ucfirst(str_replace('-', ' ', $o['order_type']))) ?></span>
+            <span aria-hidden="true">·</span>
+            <span><?= e($o['payment_method'] ?? '—') ?> · <?= e($o['payment_status'] ?? 'unavailable') ?></span>
+            <span class="badge badge-<?= e($o['status']) ?>"><?= e(ucfirst($o['status'])) ?></span>
+            <time datetime="<?= e(date(DATE_ATOM, strtotime($o['created_at']))) ?>">Placed <?= e(date('M j, g:i A', strtotime($o['created_at']))) ?></time>
+            <?php if (!empty($o['paid_at'])): ?><time datetime="<?= e(date(DATE_ATOM, strtotime($o['paid_at']))) ?>">Paid <?= e(date('M j, g:i A', strtotime($o['paid_at']))) ?></time><?php endif; ?>
+          </div>
+        </article>
     <?php endforeach;
     endif; ?>
   </div>
@@ -1471,15 +1497,27 @@ layoutHeader('Sales', '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart
         maintainAspectRatio: false,
         cutout: '56%',
         plugins: {
-          legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12, font: { size: 10 } } },
+          legend: {
+            position: 'bottom',
+            labels: {
+              boxWidth: 10,
+              padding: 12,
+              font: {
+                size: 10
+              }
+            }
+          },
           tooltip: {
             callbacks: {
               label: context => {
                 const value = Number(context.parsed || 0);
                 const share = total > 0 ? (value / total * 100).toFixed(1) : '0.0';
-                const formatted = unit === 'PHP'
-                  ? new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(value)
-                  : `${new Intl.NumberFormat('en-PH').format(value)} units`;
+                const formatted = unit === 'PHP' ?
+                  new Intl.NumberFormat('en-PH', {
+                    style: 'currency',
+                    currency: 'PHP'
+                  }).format(value) :
+                  `${new Intl.NumberFormat('en-PH').format(value)} units`;
                 return ` ${context.label}: ${formatted} (${share}%)`;
               },
             },

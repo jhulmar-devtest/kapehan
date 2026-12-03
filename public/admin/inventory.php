@@ -15,8 +15,11 @@ require_once __DIR__ . '/../../includes/inventory.php';
 requireRole(ROLE_ADMIN);
 $db = Database::getInstance();
 $inventoryCategories = inventoryCategories($db);
-try { inventoryProcessExpiredBatches($db); }
-catch (Throwable $e) { error_log('Inventory page could not process expired batches: ' . $e->getMessage()); }
+try {
+  inventoryProcessExpiredBatches($db);
+} catch (Throwable $e) {
+  error_log('Inventory page could not process expired batches: ' . $e->getMessage());
+}
 
 // ---- Adjust stock (restock / waste / correction) ----
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['adjust_item'])) {
@@ -125,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_item'])) {
       $oldCost = $oldItem['cost_per_unit'];
       if (strcasecmp((string)$oldItem['unit'], $unit) !== 0) {
         $history = $db->prepare('SELECT (SELECT COUNT(*) FROM product_ingredients WHERE inventory_item_id=?) + (SELECT COUNT(*) FROM addon_ingredients WHERE inventory_item_id=?) + (SELECT COUNT(*) FROM inventory_log WHERE inventory_item_id=?) + (SELECT COUNT(*) FROM inventory_batches WHERE inventory_item_id=? AND received_quantity>0)');
-        $history->execute([$id,$id,$id,$id]);
+        $history->execute([$id, $id, $id, $id]);
         if ((float)$oldItem['quantity_on_hand'] > 0 || (int)$history->fetchColumn() > 0) throw new RuntimeException('The stock unit cannot change after stock, recipes, add-ons, batches, or movements exist. Create a new item and update its recipe instead.');
       }
       $db->prepare("UPDATE inventory_items SET name=?, category=?, unit=?, purchase_unit=?, purchase_to_stock_factor=?, batch_tracking_enabled=?, reorder_level=?, cost_per_unit=? WHERE id=? AND archived_at IS NULL")
@@ -238,7 +241,7 @@ if (!$activityDateObject || $activityDateObject->format('Y-m-d') !== $activityDa
 $activityDateStart = $activityDateObject->format('Y-m-d 00:00:00');
 $activityDateEnd = $activityDateObject->modify('+1 day')->format('Y-m-d 00:00:00');
 $recentWasteItems = $db->query("SELECT w.id,w.created_at,w.waste_reason,w.quantity,w.unit_snapshot,w.selected_batch_id,i.name,(SELECT COUNT(*) FROM inventory_batches b2 WHERE b2.inventory_item_id=b.inventory_item_id AND b2.id<=b.id) AS batch_number FROM inventory_waste_records w JOIN inventory_items i ON i.id=w.inventory_item_id LEFT JOIN inventory_batches b ON b.id=w.selected_batch_id WHERE w.created_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) ORDER BY w.created_at DESC,w.id DESC LIMIT 5")->fetchAll(PDO::FETCH_ASSOC);
-$recentWasteReasonLabels = ['damaged'=>'Damaged','spilled'=>'Spilled','preparation_error'=>'Preparation error','spoiled'=>'Spoiled','other'=>'Other','expired'=>'Expired','quality_issue'=>'Quality issue'];
+$recentWasteReasonLabels = ['damaged' => 'Damaged', 'spilled' => 'Spilled', 'preparation_error' => 'Preparation error', 'spoiled' => 'Spoiled', 'other' => 'Other', 'expired' => 'Expired', 'quality_issue' => 'Quality issue'];
 
 // ---- Activity for the selected calendar day (today by default) ----
 $activityStmt = $db->prepare(
@@ -411,26 +414,112 @@ layoutHeader('Inventory');
     align-items: start;
   }
 
-  .page-header { align-items: flex-start; gap: 16px; }
-  .page-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-  .inventory-summary-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
-  .inventory-summary-grid > .card,
-  .inventory-summary-grid > button { min-width: 0; min-height: 108px; border-radius: var(--radius-lg, 14px); }
-  .inventory-summary-grid .card-body { display: flex; flex-direction: column; justify-content: center; gap: 5px; height: 100%; }
-  .inventory-summary-grid strong { font-size: 1.35rem !important; font-variant-numeric: tabular-nums; }
-  .inv-grid > * { min-width: 0; }
-  .inventory-main-column > .card { border-radius: var(--radius-lg, 14px); }
-  .inventory-side-column > .card { border-radius: var(--radius-lg, 14px); overflow: hidden; }
-  .recent-waste-list { padding-top: 0; }
-  .recent-waste-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-color); }
-  .recent-waste-row:last-child { border-bottom: 0; }
-  .recent-waste-row > strong { min-width: 0; overflow-wrap: anywhere; }
-  .recent-waste-row > span { text-align: right; white-space: nowrap; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .recent-waste-meta { min-width: 0; }
-  .recent-waste-meta strong { display:block; overflow-wrap:anywhere; }
-  .recent-waste-meta small { display:block; margin-top:4px; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
-  .activity-card { overflow: hidden; }
-  .activity-card > .card-header { gap: 12px; flex-wrap: wrap; }
+  .page-header {
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .page-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .inventory-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 0 18px;
+  }
+
+  .inventory-summary-grid>.card,
+  .inventory-summary-grid>button {
+    min-width: 0;
+    min-height: 108px;
+    border-radius: var(--radius-lg, 14px);
+  }
+
+  .inventory-summary-grid .card-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    height: 100%;
+  }
+
+  .inventory-summary-grid strong {
+    font-size: 1.35rem !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .inv-grid>* {
+    min-width: 0;
+  }
+
+  .inventory-main-column>.card {
+    border-radius: var(--radius-lg, 14px);
+  }
+
+  .inventory-side-column>.card {
+    border-radius: var(--radius-lg, 14px);
+    overflow: hidden;
+  }
+
+  .recent-waste-list {
+    padding-top: 0;
+  }
+
+  .recent-waste-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .recent-waste-row:last-child {
+    border-bottom: 0;
+  }
+
+  .recent-waste-row>strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .recent-waste-row>span {
+    text-align: right;
+    white-space: nowrap;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .recent-waste-meta {
+    min-width: 0;
+  }
+
+  .recent-waste-meta strong {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .recent-waste-meta small {
+    display: block;
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-size: .72rem;
+    line-height: 1.4;
+  }
+
+  .activity-card {
+    overflow: hidden;
+  }
+
+  .activity-card>.card-header {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
 
   .inventory-main-column,
   .inventory-side-column {
@@ -510,18 +599,33 @@ layoutHeader('Inventory');
   }
 
   @media (max-width:1220px) {
-    .inventory-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .inventory-summary-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
     .inv-grid {
       grid-template-columns: 1fr;
     }
   }
 
   @media (max-width:600px) {
-    .page-header { align-items: stretch; flex-direction: column; }
-    .page-header-actions { justify-content: flex-start; }
-    .inventory-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .inventory-summary-grid > .card,
-    .inventory-summary-grid > button { min-height: 94px; }
+    .page-header {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .page-header-actions {
+      justify-content: flex-start;
+    }
+
+    .inventory-summary-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .inventory-summary-grid>.card,
+    .inventory-summary-grid>button {
+      min-height: 94px;
+    }
   }
 
   @media (max-width:560px) {
@@ -659,13 +763,57 @@ layoutHeader('Inventory');
     margin-top: 2px;
   }
 
-  .log-product-meta { overflow-wrap: anywhere; line-height: 1.4; }
-  .log-product-list { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:7px; }
-  .log-product-label { margin-right:2px; color:var(--text-muted); font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
-  .log-product-chip { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 9px; border:1px solid var(--border-color); border-radius:999px; background:var(--primary-subtle); color:var(--text-color); font-size:11.5px; line-height:1.25; }
-  .log-product-chip strong { color:var(--primary-color); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .log-product-name { min-width:0; overflow-wrap:anywhere; }
-  .log-order-summary-meta { margin-top:6px; }
+  .log-product-meta {
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+
+  .log-product-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 7px;
+  }
+
+  .log-product-label {
+    margin-right: 2px;
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+
+  .log-product-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 4px 9px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: var(--primary-subtle);
+    color: var(--text-color);
+    font-size: 11.5px;
+    line-height: 1.25;
+  }
+
+  .log-product-chip strong {
+    color: var(--primary-color);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .log-product-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .log-order-summary-meta {
+    margin-top: 6px;
+  }
 
   .log-qty {
     flex: 0 0 auto;
@@ -701,8 +849,13 @@ layoutHeader('Inventory');
     padding: 12px 16px;
   }
 
-  .log-order>summary .log-icon { margin-top:1px; }
-  .log-order>summary .log-chevron { margin-top:5px; }
+  .log-order>summary .log-icon {
+    margin-top: 1px;
+  }
+
+  .log-order>summary .log-chevron {
+    margin-top: 5px;
+  }
 
   .log-order>summary::-webkit-details-marker {
     display: none;
@@ -785,42 +938,217 @@ layoutHeader('Inventory');
 
   /* Stock list: keep the familiar desktop table, with clearer hierarchy and
      compact, tappable item cards on narrow screens. */
-  .inventory-list-card { overflow: hidden; }
-  .inventory-list-toolbar { padding: var(--space-4); border-bottom: 1px solid var(--border-color); display: flex; align-items: end; gap: var(--space-3); flex-wrap: wrap; }
-  .inventory-table { width: 100%; min-width: 800px; table-layout: fixed; }
-  .inventory-table th:nth-child(1) { width: 25%; }
-  .inventory-table th:nth-child(2) { width: 22%; }
-  .inventory-table th:nth-child(3) { width: 17%; padding-right: 22px; }
-  .inventory-table th:nth-child(4) { width: 15%; padding-left: 22px; }
+  .inventory-list-card {
+    overflow: hidden;
+  }
+
+  .inventory-list-toolbar {
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: end;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .inventory-table {
+    width: 100%;
+    min-width: 800px;
+    table-layout: fixed;
+  }
+
+  .inventory-table th:nth-child(1) {
+    width: 25%;
+  }
+
+  .inventory-table th:nth-child(2) {
+    width: 22%;
+  }
+
+  .inventory-table th:nth-child(3) {
+    width: 17%;
+    padding-right: 22px;
+  }
+
+  .inventory-table th:nth-child(4) {
+    width: 15%;
+    padding-left: 22px;
+  }
+
   .inventory-table th:nth-child(3),
   .inventory-table tbody td:nth-child(3),
   .inventory-table th:nth-child(4),
-  .inventory-table tbody td:nth-child(4) { text-align: center; }
-  .inventory-table th:nth-child(5) { width: 21%; }
-  .inventory-table th { padding-top: 14px; padding-bottom: 14px; }
-  .inventory-table tbody tr[data-inventory-row] td { padding: 11px 12px; vertical-align: middle; }
-  .inventory-table tbody tr[data-inventory-row]:hover td { background: #f7f8fa; }
-  .inventory-table tbody tr.inventory-row-attention td { background: #fff8f5; }
-  .inventory-table tbody tr.inventory-row-attention:hover td { background: #fff1eb; }
-  .inventory-item-name { display: block; font-size: .92rem; font-weight: 700; line-height: 1.35; }
-  .inventory-item-category { display: inline-flex; width: fit-content; max-width: 100%; margin-top: 6px; white-space: nowrap; }
-  .inventory-item-meta { display: grid; justify-items: start; gap: 5px; width: max-content; max-width: 100%; margin-top: 7px; padding: 7px 9px; border: 1px solid #dce9e1; border-radius: 9px; background: #f5faf6; color: #355b46; font-size: .74rem; line-height: 1.35; }
-  .inventory-addon-label { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 4px 7px; border: 1px solid #d7e9dc; border-radius: 999px; background: #e9f5ec; color: #23734b; font-size: .68rem; font-weight: 750; white-space: nowrap; }
-  .inventory-addon-details { display: flex; align-items: baseline; flex-wrap: wrap; min-width: 0; gap: 2px 8px; }
-  .inventory-addon-name { overflow-wrap: anywhere; font-weight: 750; color: var(--text-color); }
-  .inventory-addon-amount { color: var(--text-muted); white-space: nowrap; }
-  .inventory-item-meta.is-paused { border-color: #f0d8b2; background: #fffaf1; }
-  .inventory-item-meta.is-paused .inventory-addon-label { border-color: #f0d8b2; background: #fff1d4; color: #8a5b10; }
-  .inventory-stock-value { font-size: .94rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .inventory-stock-meta { color: var(--text-muted); font-size: .74rem; line-height: 1.35; margin-top: 3px; }
-  .inventory-stock-state { display: inline-flex; align-items: center; gap: 5px; font-size: .68rem; line-height: 1; font-weight: 700; border-radius: 999px; padding: 5px 8px; margin-top: 5px; white-space: nowrap; }
-  .inventory-stock-state.is-low { color: #9a5700; background: #fff0cc; }
-  .inventory-stock-state.is-out { color: #a12622; background: #fde8e7; }
-  .inventory-stock-state.is-healthy { color: #18734a; background: #e7f5ed; }
-  .inventory-table .inventory-numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .inventory-row-actions { display: grid; grid-template-columns: repeat(4, 34px); align-items: center; justify-content: end; gap: 6px; }
-  .inventory-row-actions .btn { width: 34px; min-height: 34px; padding: 0; justify-content: center; }
-  .inventory-row-actions form { display: inline-flex; }
+  .inventory-table tbody td:nth-child(4) {
+    text-align: center;
+  }
+
+  .inventory-table th:nth-child(5) {
+    width: 21%;
+  }
+
+  .inventory-table th {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  .inventory-table tbody tr[data-inventory-row] td {
+    padding: 11px 12px;
+    vertical-align: middle;
+  }
+
+  .inventory-table tbody tr[data-inventory-row]:hover td {
+    background: #f7f8fa;
+  }
+
+  .inventory-table tbody tr.inventory-row-attention td {
+    background: #fff8f5;
+  }
+
+  .inventory-table tbody tr.inventory-row-attention:hover td {
+    background: #fff1eb;
+  }
+
+  .inventory-item-name {
+    display: block;
+    font-size: .92rem;
+    font-weight: 700;
+    line-height: 1.35;
+  }
+
+  .inventory-item-category {
+    display: inline-flex;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 6px;
+    white-space: nowrap;
+  }
+
+  .inventory-item-meta {
+    display: grid;
+    justify-items: start;
+    gap: 5px;
+    width: max-content;
+    max-width: 100%;
+    margin-top: 7px;
+    padding: 7px 9px;
+    border: 1px solid #dce9e1;
+    border-radius: 9px;
+    background: #f5faf6;
+    color: #355b46;
+    font-size: .74rem;
+    line-height: 1.35;
+  }
+
+  .inventory-addon-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    padding: 4px 7px;
+    border: 1px solid #d7e9dc;
+    border-radius: 999px;
+    background: #e9f5ec;
+    color: #23734b;
+    font-size: .68rem;
+    font-weight: 750;
+    white-space: nowrap;
+  }
+
+  .inventory-addon-details {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 2px 8px;
+  }
+
+  .inventory-addon-name {
+    overflow-wrap: anywhere;
+    font-weight: 750;
+    color: var(--text-color);
+  }
+
+  .inventory-addon-amount {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .inventory-item-meta.is-paused {
+    border-color: #f0d8b2;
+    background: #fffaf1;
+  }
+
+  .inventory-item-meta.is-paused .inventory-addon-label {
+    border-color: #f0d8b2;
+    background: #fff1d4;
+    color: #8a5b10;
+  }
+
+  .inventory-stock-value {
+    font-size: .94rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .inventory-stock-meta {
+    color: var(--text-muted);
+    font-size: .74rem;
+    line-height: 1.35;
+    margin-top: 3px;
+  }
+
+  .inventory-stock-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: .68rem;
+    line-height: 1;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 5px 8px;
+    margin-top: 5px;
+    white-space: nowrap;
+  }
+
+  .inventory-stock-state.is-low {
+    color: #9a5700;
+    background: #fff0cc;
+  }
+
+  .inventory-stock-state.is-out {
+    color: #a12622;
+    background: #fde8e7;
+  }
+
+  .inventory-stock-state.is-healthy {
+    color: #18734a;
+    background: #e7f5ed;
+  }
+
+  .inventory-table .inventory-numeric {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .inventory-row-actions {
+    display: grid;
+    grid-template-columns: repeat(4, 34px);
+    align-items: center;
+    justify-content: end;
+    gap: 6px;
+  }
+
+  .inventory-row-actions .btn {
+    width: 34px;
+    min-height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .inventory-row-actions form {
+    display: inline-flex;
+  }
 
   .details-summary {
     display: grid;
@@ -856,91 +1184,467 @@ layoutHeader('Inventory');
   }
 
   @media (max-width: 760px) {
-    .inventory-list-toolbar { align-items: stretch !important; }
-    .inventory-list-toolbar > div { min-width: 100% !important; }
-    .inventory-list-toolbar #inventory-result-count { padding-bottom: 0 !important; }
-    .inventory-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; }
-    .inventory-table thead { display: none; }
-    .inventory-table tbody { display: grid; gap: 10px; padding: 12px; }
-    .inventory-table tbody tr[data-inventory-row] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; background: var(--surface-color); box-shadow: 0 2px 8px rgba(20, 27, 40, .04); }
-    .inventory-table tbody tr[data-inventory-row].inventory-row-attention { border-color: #f2c1ad; }
-    .inventory-table tbody tr[data-inventory-row] td { display: block; min-width: 0; padding: 10px 12px; border: 0; font-size: .82rem; }
-    .inventory-table tbody tr[data-inventory-row] td::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--text-muted); font-size: .65rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-    .inventory-table tbody tr[data-inventory-row] td[data-label="Item"] { grid-column: 1 / -1; border-bottom: 1px solid var(--border-color); padding-top: 13px; padding-bottom: 12px; }
-    .inventory-item-meta { width: 100%; max-width: 100%; }
-    .inventory-table tbody tr[data-inventory-row] td[data-label="On Hand"] { grid-column: 1 / -1; }
-    .inventory-table tbody tr[data-inventory-row] td[data-label="Actions"] { grid-column: 1 / -1; border-top: 1px solid var(--border-color); padding-top: 10px; }
-    .inventory-table tbody tr[data-inventory-row] td[data-label="Actions"]::before { content: "Quick actions"; }
-    .inventory-row-actions { grid-template-columns: repeat(4, minmax(40px, 1fr)); }
-    .inventory-row-actions .btn { width: 100%; justify-content: center; }
-    .inventory-table tbody tr#inventory-search-empty { display: block; padding: 12px; }
-    .inventory-table tbody tr#inventory-search-empty[hidden] { display: none; }
+    .inventory-list-toolbar {
+      align-items: stretch !important;
+    }
+
+    .inventory-list-toolbar>div {
+      min-width: 100% !important;
+    }
+
+    .inventory-list-toolbar #inventory-result-count {
+      padding-bottom: 0 !important;
+    }
+
+    .inventory-table {
+      width: 100%;
+      min-width: 0;
+      table-layout: auto;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    .inventory-table thead {
+      display: none;
+    }
+
+    .inventory-table tbody {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--surface-color);
+      box-shadow: 0 2px 8px rgba(20, 27, 40, .04);
+    }
+
+    .inventory-table tbody tr[data-inventory-row].inventory-row-attention {
+      border-color: #f2c1ad;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td {
+      display: block;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 0;
+      font-size: .82rem;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td::before {
+      content: attr(data-label);
+      display: block;
+      margin-bottom: 4px;
+      color: var(--text-muted);
+      font-size: .65rem;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td[data-label="Item"] {
+      grid-column: 1 / -1;
+      border-bottom: 1px solid var(--border-color);
+      padding-top: 13px;
+      padding-bottom: 12px;
+    }
+
+    .inventory-item-meta {
+      width: 100%;
+      max-width: 100%;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td[data-label="On Hand"] {
+      grid-column: 1 / -1;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td[data-label="Actions"] {
+      grid-column: 1 / -1;
+      border-top: 1px solid var(--border-color);
+      padding-top: 10px;
+    }
+
+    .inventory-table tbody tr[data-inventory-row] td[data-label="Actions"]::before {
+      content: "Quick actions";
+    }
+
+    .inventory-row-actions {
+      grid-template-columns: repeat(4, minmax(40px, 1fr));
+    }
+
+    .inventory-row-actions .btn {
+      width: 100%;
+      justify-content: center;
+    }
+
+    .inventory-table tbody tr#inventory-search-empty {
+      display: block;
+      padding: 12px;
+    }
+
+    .inventory-table tbody tr#inventory-search-empty[hidden] {
+      display: none;
+    }
   }
 
   /* Add-item modal: grouped setup steps and a scrollable form on smaller screens. */
-  #add-item-modal { padding: 16px; }
-  #edit-item-modal { padding: 16px; overscroll-behavior: contain; }
-  #add-item-modal .add-item-modal { width: min(920px, 96vw); max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
-  #edit-item-modal .add-item-modal { width: min(920px, 96vw); max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
-  #edit-item-modal .edit-item-form { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+  #add-item-modal {
+    padding: 16px;
+  }
+
+  #edit-item-modal {
+    padding: 16px;
+    overscroll-behavior: contain;
+  }
+
+  #add-item-modal .add-item-modal {
+    width: min(920px, 96vw);
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #edit-item-modal .add-item-modal {
+    width: min(920px, 96vw);
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #edit-item-modal .edit-item-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   #add-item-modal .add-item-modal-header,
   #edit-item-modal .add-item-modal-header,
-  #add-item-modal .add-item-modal-footer { flex: 0 0 auto; }
-  #edit-item-modal .add-item-modal-footer { flex: 0 0 auto; }
-  #add-item-modal .add-item-modal-header { align-items: flex-start; }
-  #edit-item-modal .add-item-modal-header { align-items: flex-start; }
-  .add-item-modal-subtitle { margin-top: 4px; color: var(--text-muted); font-size: .82rem; }
-  #add-item-modal .add-item-modal-body { min-height: 0; overflow-y: auto; padding: 20px 24px; }
-  #edit-item-modal .add-item-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 20px 24px; }
-  .add-item-guidance { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; margin-bottom: 18px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: .82rem; line-height: 1.5; }
-  .add-item-guidance > i { margin-top: 2px; color: var(--primary-color); }
-  .add-item-section { padding: 18px 0; border-top: 1px solid var(--border-color); }
-  .add-item-section-heading { display: flex; align-items: center; gap: 11px; margin-bottom: 15px; }
-  .add-item-step { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; background: var(--surface-raised); color: var(--primary-color); font-size: .82rem; font-weight: 800; }
-  .add-item-section-heading h3 { margin: 0; font-size: .96rem; }
-  .add-item-section-heading p { margin: 3px 0 0; color: var(--text-muted); font-size: .78rem; }
-  .add-item-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 16px; }
-  .add-item-fields .form-group { min-width: 0; }
-  .add-item-factor-field { grid-column: 1 / -1; }
-  .add-item-unit-input { display: flex; align-items: stretch; }
-  .add-item-unit-input input { min-width: 0; border-radius: var(--radius-md,8px) 0 0 var(--radius-md,8px); }
-  .add-item-unit-input span { display: grid; place-items: center; min-width: 62px; padding: 0 10px; border: 1px solid var(--border-color); border-left: 0; border-radius: 0 var(--radius-md,8px) var(--radius-md,8px) 0; background: var(--surface-muted,#f5f5f5); color: var(--text-secondary); font-size: .82rem; font-weight: 650; }
-  .add-item-toggle { display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-raised); cursor: pointer; }
-  .add-item-toggle input { margin-top: 3px; accent-color: var(--primary-color); }
-  .add-item-toggle strong,.add-item-toggle small { display: block; }
-  .add-item-toggle strong { font-size: .84rem; }
-  .add-item-toggle small { margin-top: 3px; color: var(--text-muted); font-size: .75rem; }
-  .add-item-batches { margin-top: 15px; }
-  .opening-batches-list { display: grid; gap: 9px; }
-  .opening-batch-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 40px; align-items: end; gap: 10px; padding: 12px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); }
-  .opening-batch-row .form-group { margin-bottom: 0; }
-  .opening-batch-remove { min-height: 40px; }
-  .add-opening-batch { margin-top: 10px; }
-  .add-item-batch-hint { display: block; margin-top: 8px; line-height: 1.45; }
-  .add-item-stock-bottom { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0 14px; margin-top: 15px; }
-  .add-item-stock-preview { display: flex; align-items: center; min-height: 42px; background: var(--surface-muted,#f5f5f5); font-weight: 700; }
-  .add-item-addon-section { padding-bottom: 4px; }
-  .add-addon-fields { display: none; margin-top: 13px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); }
-  .add-addon-hint { margin: 0 0 12px; font-size: .78rem; line-height: 1.45; }
-  #add-item-modal .add-item-modal-footer { justify-content: space-between; gap: 10px; border-top: 1px solid var(--border-color); }
-  #edit-item-modal .add-item-modal-footer { justify-content: space-between; gap: 10px; border-top: 1px solid var(--border-color); }
+  #add-item-modal .add-item-modal-footer {
+    flex: 0 0 auto;
+  }
+
+  #edit-item-modal .add-item-modal-footer {
+    flex: 0 0 auto;
+  }
+
+  #add-item-modal .add-item-modal-header {
+    align-items: flex-start;
+  }
+
+  #edit-item-modal .add-item-modal-header {
+    align-items: flex-start;
+  }
+
+  .add-item-modal-subtitle {
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-size: .82rem;
+  }
+
+  #add-item-modal .add-item-modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 24px;
+  }
+
+  #edit-item-modal .add-item-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: 20px 24px;
+  }
+
+  .add-item-guidance {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    font-size: .82rem;
+    line-height: 1.5;
+  }
+
+  .add-item-guidance>i {
+    margin-top: 2px;
+    color: var(--primary-color);
+  }
+
+  .add-item-section {
+    padding: 18px 0;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .add-item-section-heading {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-bottom: 15px;
+  }
+
+  .add-item-step {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    border-radius: 50%;
+    background: var(--surface-raised);
+    color: var(--primary-color);
+    font-size: .82rem;
+    font-weight: 800;
+  }
+
+  .add-item-section-heading h3 {
+    margin: 0;
+    font-size: .96rem;
+  }
+
+  .add-item-section-heading p {
+    margin: 3px 0 0;
+    color: var(--text-muted);
+    font-size: .78rem;
+  }
+
+  .add-item-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+  }
+
+  .add-item-fields .form-group {
+    min-width: 0;
+  }
+
+  .add-item-factor-field {
+    grid-column: 1 / -1;
+  }
+
+  .add-item-unit-input {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .add-item-unit-input input {
+    min-width: 0;
+    border-radius: var(--radius-md, 8px) 0 0 var(--radius-md, 8px);
+  }
+
+  .add-item-unit-input span {
+    display: grid;
+    place-items: center;
+    min-width: 62px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color);
+    border-left: 0;
+    border-radius: 0 var(--radius-md, 8px) var(--radius-md, 8px) 0;
+    background: var(--surface-muted, #f5f5f5);
+    color: var(--text-secondary);
+    font-size: .82rem;
+    font-weight: 650;
+  }
+
+  .add-item-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-raised);
+    cursor: pointer;
+  }
+
+  .add-item-toggle input {
+    margin-top: 3px;
+    accent-color: var(--primary-color);
+  }
+
+  .add-item-toggle strong,
+  .add-item-toggle small {
+    display: block;
+  }
+
+  .add-item-toggle strong {
+    font-size: .84rem;
+  }
+
+  .add-item-toggle small {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: .75rem;
+  }
+
+  .add-item-batches {
+    margin-top: 15px;
+  }
+
+  .opening-batches-list {
+    display: grid;
+    gap: 9px;
+  }
+
+  .opening-batch-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+    align-items: end;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-color);
+  }
+
+  .opening-batch-row .form-group {
+    margin-bottom: 0;
+  }
+
+  .opening-batch-remove {
+    min-height: 40px;
+  }
+
+  .add-opening-batch {
+    margin-top: 10px;
+  }
+
+  .add-item-batch-hint {
+    display: block;
+    margin-top: 8px;
+    line-height: 1.45;
+  }
+
+  .add-item-stock-bottom {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 14px;
+    margin-top: 15px;
+  }
+
+  .add-item-stock-preview {
+    display: flex;
+    align-items: center;
+    min-height: 42px;
+    background: var(--surface-muted, #f5f5f5);
+    font-weight: 700;
+  }
+
+  .add-item-addon-section {
+    padding-bottom: 4px;
+  }
+
+  .add-addon-fields {
+    display: none;
+    margin-top: 13px;
+    padding: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-color);
+  }
+
+  .add-addon-hint {
+    margin: 0 0 12px;
+    font-size: .78rem;
+    line-height: 1.45;
+  }
+
+  #add-item-modal .add-item-modal-footer {
+    justify-content: space-between;
+    gap: 10px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  #edit-item-modal .add-item-modal-footer {
+    justify-content: space-between;
+    gap: 10px;
+    border-top: 1px solid var(--border-color);
+  }
+
   @media(max-width:640px) {
-    #add-item-modal { padding: 8px; }
-    #edit-item-modal { padding: 8px; overscroll-behavior: contain; }
-    #add-item-modal .add-item-modal { width: 100%; max-height: 96vh; }
-    #edit-item-modal .add-item-modal { width: 100%; max-height: 96vh; }
-    #add-item-modal .add-item-modal-body { padding: 14px; }
-    #edit-item-modal .add-item-modal-body { padding: 14px; }
-    .add-item-fields,.add-item-stock-bottom { grid-template-columns: 1fr; }
-    .add-item-factor-field { grid-column: auto; }
-    .opening-batch-row { grid-template-columns: minmax(0,1fr) 40px; }
-    .opening-batch-row > div { grid-column: 1; }
-    .opening-batch-row > div:nth-child(2) { grid-row: 2; }
-    .opening-batch-remove { grid-column: 2; grid-row: 1 / span 2; }
-    #add-item-modal .add-item-modal-footer { flex-direction: column-reverse; }
-    #add-item-modal .add-item-modal-footer .btn { width: 100%; justify-content: center; }
-    #edit-item-modal .add-item-modal-footer { flex-direction: column-reverse; }
-    #edit-item-modal .add-item-modal-footer .btn { width: 100%; justify-content: center; }
+    #add-item-modal {
+      padding: 8px;
+    }
+
+    #edit-item-modal {
+      padding: 8px;
+      overscroll-behavior: contain;
+    }
+
+    #add-item-modal .add-item-modal {
+      width: 100%;
+      max-height: 96vh;
+    }
+
+    #edit-item-modal .add-item-modal {
+      width: 100%;
+      max-height: 96vh;
+    }
+
+    #add-item-modal .add-item-modal-body {
+      padding: 14px;
+    }
+
+    #edit-item-modal .add-item-modal-body {
+      padding: 14px;
+    }
+
+    .add-item-fields,
+    .add-item-stock-bottom {
+      grid-template-columns: 1fr;
+    }
+
+    .add-item-factor-field {
+      grid-column: auto;
+    }
+
+    .opening-batch-row {
+      grid-template-columns: minmax(0, 1fr) 40px;
+    }
+
+    .opening-batch-row>div {
+      grid-column: 1;
+    }
+
+    .opening-batch-row>div:nth-child(2) {
+      grid-row: 2;
+    }
+
+    .opening-batch-remove {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+
+    #add-item-modal .add-item-modal-footer {
+      flex-direction: column-reverse;
+    }
+
+    #add-item-modal .add-item-modal-footer .btn {
+      width: 100%;
+      justify-content: center;
+    }
+
+    #edit-item-modal .add-item-modal-footer {
+      flex-direction: column-reverse;
+    }
+
+    #edit-item-modal .add-item-modal-footer .btn {
+      width: 100%;
+      justify-content: center;
+    }
   }
 </style>
 
@@ -958,203 +1662,250 @@ layoutHeader('Inventory');
 <?php showFlash('global'); ?>
 
 <div class="inventory-summary-grid">
-  <div class="card"><div class="card-body"><div class="text-muted"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Total Items</div><strong style="font-size:22px"><?= count($items) ?></strong></div></div>
+  <div class="card">
+    <div class="card-body">
+      <div class="text-muted"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Total Items</div><strong style="font-size:22px"><?= count($items) ?></strong>
+    </div>
+  </div>
   <button type="button" class="card low-stock-summary stock-alert-summary stock-alert-low <?= $lowStockCount > 0 ? 'has-alert' : '' ?>" onclick="openStockAlertModal('low')" aria-label="View <?= $lowStockCount ?> low-stock items"><span class="card-body" style="display:block"><span class="stock-alert-label"><?php if ($lowStockCount > 0): ?><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><?php endif; ?>Low Stock</span><strong style="display:block;font-size:22px"><?= $lowStockCount ?></strong><span class="stock-alert-state"><?= $lowStockCount > 0 ? 'Needs attention · View items' : 'All clear' ?></span></span></button>
   <button type="button" class="card low-stock-summary stock-alert-summary stock-alert-out <?= $outOfStockCount > 0 ? 'has-alert' : '' ?>" onclick="openStockAlertModal('out')" aria-label="View <?= $outOfStockCount ?> out-of-stock items"><span class="card-body" style="display:block"><span class="stock-alert-label"><?php if ($outOfStockCount > 0): ?><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><?php endif; ?>Out of Stock</span><strong style="display:block;font-size:22px"><?= $outOfStockCount ?></strong><span class="stock-alert-state"><?= $outOfStockCount > 0 ? 'Needs attention · View items' : 'All clear' ?></span></span></button>
-  <div class="card"><div class="card-body"><div class="text-muted"><i class="fa-solid fa-calendar-xmark" aria-hidden="true"></i> Expired Batches</div><strong style="font-size:22px"><?= $expiredBatchCount ?></strong></div></div>
-  <div class="card"><div class="card-body"><div class="text-muted"><i class="fa-solid fa-peso-sign" aria-hidden="true"></i> On-hand Value</div><strong style="font-size:22px"><?= e(peso($inventoryValue)) ?></strong></div></div>
+  <div class="card">
+    <div class="card-body">
+      <div class="text-muted"><i class="fa-solid fa-calendar-xmark" aria-hidden="true"></i> Expired Batches</div><strong style="font-size:22px"><?= $expiredBatchCount ?></strong>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-body">
+      <div class="text-muted"><i class="fa-solid fa-peso-sign" aria-hidden="true"></i> On-hand Value</div><strong style="font-size:22px"><?= e(peso($inventoryValue)) ?></strong>
+    </div>
+  </div>
 </div>
 
 <div class="inv-grid">
-  <div class="inventory-main-column"><div class="card inventory-list-card">
-    <div class="inventory-list-toolbar">
-      <div style="flex:1;min-width:min(100%,240px)">
-        <label class="form-label" for="inventory-search">Search stock items</label>
-        <div style="position:relative">
-          <i class="fa-solid fa-magnifying-glass" aria-hidden="true" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-muted)"></i>
-          <input class="form-control" id="inventory-search" type="search" placeholder="Search name, category, or unit…" style="padding-left:36px" autocomplete="off">
+  <div class="inventory-main-column">
+    <div class="card inventory-list-card">
+      <div class="inventory-list-toolbar">
+        <div style="flex:1;min-width:min(100%,240px)">
+          <label class="form-label" for="inventory-search">Search stock items</label>
+          <div style="position:relative">
+            <i class="fa-solid fa-magnifying-glass" aria-hidden="true" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-muted)"></i>
+            <input class="form-control" id="inventory-search" type="search" placeholder="Search name, category, or unit…" style="padding-left:36px" autocomplete="off">
+          </div>
         </div>
+        <div style="min-width:190px">
+          <label class="form-label" for="inventory-category-filter">Category</label>
+          <select class="form-control" id="inventory-category-filter">
+            <option value="">All categories</option>
+            <?php foreach ($inventoryCategories as $category): ?>
+              <option value="<?= e(mb_strtolower($category['name'])) ?>"><?= e($category['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div style="min-width:180px"><label class="form-label" for="inventory-active-filter">Add-on status</label><select class="form-control" id="inventory-active-filter">
+            <option value="">All items</option>
+            <option value="active">Active add-ons</option>
+            <option value="inactive">Inactive add-ons</option>
+            <option value="regular">Regular stock items</option>
+          </select></div>
+        <div style="min-width:220px"><label class="form-label" for="inventory-sort">Sort by</label><select class="form-control" id="inventory-sort">
+            <option value="name-asc">Product/name A–Z</option>
+            <option value="name-desc">Product/name Z–A</option>
+            <option value="stock-asc">Stock lowest first</option>
+            <option value="stock-desc">Stock highest first</option>
+            <option value="expiration-asc">Nearest expiration</option>
+            <option value="added-desc">Recently added</option>
+            <option value="updated-desc">Recently updated</option>
+            <option value="sold-desc">Best-selling add-ons</option>
+          </select></div>
+        <span id="inventory-result-count" class="text-muted" aria-live="polite" style="font-size:.82rem;padding-bottom:9px"><?= count($items) ?> item<?= count($items) === 1 ? '' : 's' ?></span>
       </div>
-      <div style="min-width:190px">
-        <label class="form-label" for="inventory-category-filter">Category</label>
-        <select class="form-control" id="inventory-category-filter">
-          <option value="">All categories</option>
-          <?php foreach ($inventoryCategories as $category): ?>
-            <option value="<?= e(mb_strtolower($category['name'])) ?>"><?= e($category['name']) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-      <div style="min-width:180px"><label class="form-label" for="inventory-active-filter">Add-on status</label><select class="form-control" id="inventory-active-filter"><option value="">All items</option><option value="active">Active add-ons</option><option value="inactive">Inactive add-ons</option><option value="regular">Regular stock items</option></select></div>
-      <div style="min-width:220px"><label class="form-label" for="inventory-sort">Sort by</label><select class="form-control" id="inventory-sort"><option value="name-asc">Product/name A–Z</option><option value="name-desc">Product/name Z–A</option><option value="stock-asc">Stock lowest first</option><option value="stock-desc">Stock highest first</option><option value="expiration-asc">Nearest expiration</option><option value="added-desc">Recently added</option><option value="updated-desc">Recently updated</option><option value="sold-desc">Best-selling add-ons</option></select></div>
-      <span id="inventory-result-count" class="text-muted" aria-live="polite" style="font-size:.82rem;padding-bottom:9px"><?= count($items) ?> item<?= count($items) === 1 ? '' : 's' ?></span>
-    </div>
-    <div style="overflow-x:auto">
-      <table class="data-table inventory-table">
-        <thead>
-          <tr>
-            <th>Item</th>
-            <th>On Hand</th>
-            <th>Reorder Level</th>
-            <th>Cost/Unit</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          <?php if (empty($items)): ?>
+      <div style="overflow-x:auto">
+        <table class="data-table inventory-table">
+          <thead>
             <tr>
-              <td colspan="5" style="text-align:center;padding:30px;color:var(--text-muted)">No inventory items yet.</td>
+              <th>Item</th>
+              <th>On Hand</th>
+              <th>Reorder Level</th>
+              <th>Cost/Unit</th>
+              <th>Action</th>
             </tr>
-            <?php else: foreach ($items as $it):
-              $isOutOfStock = (float)$it['available_quantity'] <= 0;
-              $low = !$isOutOfStock && (float)$it['available_quantity'] <= (float)$it['reorder_level'];
-              $needsAttention = $low || $isOutOfStock;
-            ?>
-              <tr data-inventory-row class="<?= $needsAttention ? 'inventory-row-attention' : '' ?>" data-inventory-low="<?= $low ? '1' : '0' ?>" data-inventory-stock="<?= $isOutOfStock ? 'out' : ($low ? 'low' : 'healthy') ?>" data-inventory-addon-status="<?= e($it['addon']['addon_status'] ?? 'regular') ?>" data-inventory-name="<?= e(mb_strtolower($it['name'] . ' ' . ($it['category'] ?? 'Other') . ' ' . $it['unit'])) ?>" data-inventory-category="<?= e(mb_strtolower($it['category'] ?? 'Other')) ?>" data-inventory-quantity="<?= (float)$it['available_quantity'] ?>" data-inventory-added="<?= (int)$it['id'] ?>" data-inventory-updated="<?= (int)strtotime((string)($it['updated_at'] ?? '')) ?>" data-inventory-expiration="<?= !empty($nearestExpirationRows[$it['id']]) ? (int)strtotime((string)$nearestExpirationRows[$it['id']]) : 9999999999 ?>" data-inventory-sold="<?= (float)($it['addon']['addon_units_sold'] ?? 0) ?>">
-                <td data-label="Item">
-                  <button type="button" class="inv-item-link inventory-item-name" onclick='openDetailsModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, <?= json_encode($historyByItem[$it['id']] ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'>
-                    <?= e($it['name']) ?>
-                  </button>
-                  <span class="badge badge-ready inventory-item-category"><?= e($it['category'] ?? 'Other') ?></span>
-                  <?php if (!empty($it['addon'])): $addonActive = $it['addon']['addon_status'] === 'active'; ?><div class="inventory-item-meta <?= $addonActive ? '' : 'is-paused' ?>"><span class="inventory-addon-label"><i class="fa-solid <?= $addonActive ? 'fa-circle-plus' : 'fa-circle-pause' ?>" aria-hidden="true"></i><?= $addonActive ? 'Active add-on' : 'Paused add-on' ?></span><span class="inventory-addon-details"><strong class="inventory-addon-name"><?= e($it['addon']['addon_name']) ?></strong><span class="inventory-addon-amount">Default: <?= e(inventoryQuantityDisplay($it['addon']['default_quantity'])) ?> <?= e($it['addon']['measurement_unit']) ?></span></span></div><?php endif; ?>
-                </td>
-                <td data-label="On Hand">
-                  <div class="inventory-stock-value"><?= inventoryQuantityDisplay($it['quantity_on_hand']) ?> <?= e($it['unit']) ?> on hand</div>
-                  <div class="inventory-stock-meta">
-                    <?= inventoryQuantityDisplay(max(0, (float) $it['available_quantity'])) ?> <?= e($it['unit']) ?> available<?php if ((float) $it['reserved_quantity'] > 0): ?> · <?= inventoryQuantityDisplay($it['reserved_quantity']) ?> <?= e($it['unit']) ?> reserved<?php endif; ?>
-                  </div>
-                  <?php if ($isOutOfStock): ?><span class="inventory-stock-state is-out"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Out of stock</span><?php elseif ($low): ?><span class="inventory-stock-state is-low"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Low stock</span><?php else: ?><span class="inventory-stock-state is-healthy"><i class="fa-solid fa-check" aria-hidden="true"></i> In stock</span><?php endif; ?>
-                </td>
-                <td class="inventory-numeric" data-label="Reorder Level"><?= inventoryQuantityDisplay($it['reorder_level']) ?> <?= e($it['unit']) ?></td>
-                <td class="inventory-numeric" data-label="Cost / Unit"><?= peso($it['cost_per_unit']) ?></td>
-                <td data-label="Actions">
-                  <div class="inventory-row-actions">
-                  <button type="button" class="btn btn-sm btn-outline" title="View details" aria-label="View details for <?= e($it['name']) ?>" onclick='openDetailsModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, <?= json_encode($historyByItem[$it['id']] ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
-                  <button type="button" class="btn btn-sm btn-outline" title="Adjust stock" aria-label="Adjust stock for <?= e($it['name']) ?>" onclick='openAdjustModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i></button>
-                  <button type="button" class="btn btn-sm btn-outline" title="Edit Item" aria-label="Edit <?= e($it['name']) ?>" data-edit-item="<?= base64_encode(json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
-                  <form method="POST" style="display:inline" data-confirm-message="Archive this inventory item? Products using it and its add-ons will be hidden to protect stock accuracy. You can restore them later." data-confirm-title="Archive inventory item?" data-confirm-button="Archive item" data-confirm-icon="fa-box-archive" data-confirm-icon-color="warning" data-confirm-danger="true">
-                    <?= csrfField() ?>
-                    <input type="hidden" name="archive_item" value="1">
-                    <input type="hidden" name="item_id" value="<?= $it['id'] ?>">
-                    <button type="submit" class="btn btn-sm btn-danger" title="Archive item" aria-label="Archive <?= e($it['name']) ?>"><i class="fa-solid fa-box-archive" aria-hidden="true"></i></button>
-                  </form>
-                  </div>
-                </td>
+          </thead>
+          <tbody>
+            <?php if (empty($items)): ?>
+              <tr>
+                <td colspan="5" style="text-align:center;padding:30px;color:var(--text-muted)">No inventory items yet.</td>
               </tr>
-          <?php endforeach;
-          endif; ?>
-          <?php if (!empty($items)): ?>
-            <tr id="inventory-search-empty" hidden>
-              <td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No stock items match your search and category filters.</td>
-            </tr>
-          <?php endif; ?>
-        </tbody>
-      </table>
-    </div>
-  </div></div>
-
-  <aside class="inventory-side-column">
-    <?php if ($expirationAlerts): ?><div class="card"><div class="card-header"><div class="card-title">Expiration Alerts</div><span class="badge badge-cancelled"><?= count($expirationAlerts) ?></span></div><div class="card-body expiration-alert-list" style="padding-top:0"><div style="display:grid;gap:8px"><?php foreach ($expirationAlerts as $batch): ?><div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-color)"><div><strong><?= e($batch['name']) ?></strong><div class="text-muted" style="font-size:12px">Batch <?= (int)$batch['batch_number'] ?> · <?= inventoryQuantityDisplay($batch['remaining_quantity']) ?> <?= e($batch['unit']) ?></div></div><div style="text-align:right;white-space:nowrap;color:var(--text-secondary)"><?= (int)$batch['days_left'] ?>d · <?= e(date('M j',strtotime($batch['expires_at']))) ?></div></div><?php endforeach; ?></div></div></div><?php endif; ?>
-
-  <!-- Recent Activity -->
-  <div class="card activity-card" id="recent-activity">
-    <div class="card-header">
-      <div class="card-title">Stock Activity</div>
-      <form method="GET" class="activity-date-filter" aria-label="Choose activity date">
-        <div class="form-group"><label class="form-label" for="activity-date" style="font-size:12px">Activity date</label><input class="form-control" type="date" name="activity_date" id="activity-date" value="<?= e($activityDate) ?>" onchange="this.form.submit()" aria-label="Show stock activity for date"></div>
-        <?php if ($activityDate !== date('Y-m-d')): ?><a class="btn btn-sm btn-ghost" href="?activity_date=<?= e(date('Y-m-d')) ?>#recent-activity">Today</a><?php endif; ?>
-      </form>
-    </div>
-
-    <div class="activity-filters" role="group" aria-label="Filter activity">
-      <button type="button" class="activity-chip active" data-log-filter="all">All</button>
-      <button type="button" class="activity-chip" data-log-filter="restock">Restock</button>
-      <button type="button" class="activity-chip" data-log-filter="waste">Waste</button>
-      <button type="button" class="activity-chip" data-log-filter="correction">Correction</button>
-      <button type="button" class="activity-chip" data-log-filter="cost_update">Cost changes</button>
-      <button type="button" class="activity-chip" data-log-filter="order">Orders</button>
-    </div>
-
-    <div class="card-body">
-      <?php if (empty($recentLog)): ?>
-        <div class="activity-empty">No stock activity on <?= e($activityDate === date('Y-m-d') ? 'today' : date('M j, Y', strtotime($activityDate))) ?>.</div>
-      <?php else: ?>
-        <div class="activity-scroll">
-          <?php foreach ($logGroups as $dayLabel => $entries): ?>
-            <div data-log-day>
-              <div class="activity-day"><?= e($dayLabel) ?></div>
-              <?php foreach ($entries as $entry): ?>
-                <?php if ($entry['kind'] === 'order'):
-                  $lines = $entry['lines'];
-                  $count = count($lines);
-                ?>
-                  <details class="log-order log-type-order" data-log-entry data-log-type="order"
-                    title="<?= e(date('M j, Y g:i A', strtotime($entry['time']))) ?>">
-                    <summary>
-                      <div class="log-icon"><i class="fa-solid fa-receipt"></i></div>
-                      <div class="log-main">
-                        <div class="log-name">Order <?= e($entry['order_number']) ?></div>
-                        <?php if (!empty($entry['products'])): ?>
-                          <div class="log-product-list" aria-label="Products in order">
-                            <span class="log-product-label">Sold</span>
-                            <?php foreach ($entry['products'] as $orderedProduct): ?>
-                              <span class="log-product-chip"><strong><?= inventoryQuantityDisplay($orderedProduct['product_quantity']) ?>×</strong><span class="log-product-name"><?= e($orderedProduct['product_name']) ?></span></span>
-                            <?php endforeach; ?>
-                          </div>
-                        <?php else: ?>
-                          <div class="log-meta log-product-meta">Product details unavailable</div>
-                        <?php endif; ?>
-                        <div class="log-meta log-order-summary-meta"><?= $count ?> ingredient deduction<?= $count !== 1 ? ' entries' : ' entry' ?> · <?= date('g:i A', strtotime($entry['time'])) ?></div>
-                      </div>
-                      <i class="fa-solid fa-chevron-right log-chevron" aria-hidden="true"></i>
-                    </summary>
-                    <div class="log-order-lines">
-                      <?php foreach ($lines as $line): ?>
-                        <div class="log-line">
-                          <span class="log-line-name"><?= e($line['item_name']) ?></span>
-                          <?= logQtyHtml($line) ?>
-                        </div>
-                      <?php endforeach; ?>
+              <?php else: foreach ($items as $it):
+                $isOutOfStock = (float)$it['available_quantity'] <= 0;
+                $low = !$isOutOfStock && (float)$it['available_quantity'] <= (float)$it['reorder_level'];
+                $needsAttention = $low || $isOutOfStock;
+              ?>
+                <tr data-inventory-row class="<?= $needsAttention ? 'inventory-row-attention' : '' ?>" data-inventory-low="<?= $low ? '1' : '0' ?>" data-inventory-stock="<?= $isOutOfStock ? 'out' : ($low ? 'low' : 'healthy') ?>" data-inventory-addon-status="<?= e($it['addon']['addon_status'] ?? 'regular') ?>" data-inventory-name="<?= e(mb_strtolower($it['name'] . ' ' . ($it['category'] ?? 'Other') . ' ' . $it['unit'])) ?>" data-inventory-category="<?= e(mb_strtolower($it['category'] ?? 'Other')) ?>" data-inventory-quantity="<?= (float)$it['available_quantity'] ?>" data-inventory-added="<?= (int)$it['id'] ?>" data-inventory-updated="<?= (int)strtotime((string)($it['updated_at'] ?? '')) ?>" data-inventory-expiration="<?= !empty($nearestExpirationRows[$it['id']]) ? (int)strtotime((string)$nearestExpirationRows[$it['id']]) : 9999999999 ?>" data-inventory-sold="<?= (float)($it['addon']['addon_units_sold'] ?? 0) ?>">
+                  <td data-label="Item">
+                    <button type="button" class="inv-item-link inventory-item-name" onclick='openDetailsModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, <?= json_encode($historyByItem[$it['id']] ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'>
+                      <?= e($it['name']) ?>
+                    </button>
+                    <span class="badge badge-ready inventory-item-category"><?= e($it['category'] ?? 'Other') ?></span>
+                    <?php if (!empty($it['addon'])): $addonActive = $it['addon']['addon_status'] === 'active'; ?><div class="inventory-item-meta <?= $addonActive ? '' : 'is-paused' ?>"><span class="inventory-addon-label"><i class="fa-solid <?= $addonActive ? 'fa-circle-plus' : 'fa-circle-pause' ?>" aria-hidden="true"></i><?= $addonActive ? 'Active add-on' : 'Paused add-on' ?></span><span class="inventory-addon-details"><strong class="inventory-addon-name"><?= e($it['addon']['addon_name']) ?></strong><span class="inventory-addon-amount">Default: <?= e(inventoryQuantityDisplay($it['addon']['default_quantity'])) ?> <?= e($it['addon']['measurement_unit']) ?></span></span></div><?php endif; ?>
+                  </td>
+                  <td data-label="On Hand">
+                    <div class="inventory-stock-value"><?= inventoryQuantityDisplay($it['quantity_on_hand']) ?> <?= e($it['unit']) ?> on hand</div>
+                    <div class="inventory-stock-meta">
+                      <?= inventoryQuantityDisplay(max(0, (float) $it['available_quantity'])) ?> <?= e($it['unit']) ?> available<?php if ((float) $it['reserved_quantity'] > 0): ?> · <?= inventoryQuantityDisplay($it['reserved_quantity']) ?> <?= e($it['unit']) ?> reserved<?php endif; ?>
                     </div>
-                  </details>
-
-                <?php else:
-                  $log = $entry['log'];
-                  $type = in_array($log['reason'], ['restock', 'waste', 'correction', 'cost_update'], true) ? $log['reason'] : 'order';
-                  $meta = $activityMeta[$type];
-                  $detail = $meta['label'];
-                  if ($type === 'order') $detail = ['order_deduction' => 'Order deduction', 'order_reversal' => 'Order reversal', 'sale' => 'Order deduction'][(string) $log['reason']] ?? ucfirst(str_replace('_', ' ', (string) $log['reason']));
-                ?>
-                  <div class="log-row log-type-<?= $type ?>" data-log-entry data-log-type="<?= $type ?>"
-                    title="<?= e(date('M j, Y g:i A', strtotime($log['created_at']))) ?>">
-                    <div class="log-icon"><i class="fa-solid <?= $meta['icon'] ?>"></i></div>
-                    <div class="log-main">
-                      <div class="log-name"><?= e($log['item_name']) ?></div>
-                      <div class="log-meta"><?= e($detail) ?> · <?= date('g:i A', strtotime($log['created_at'])) ?></div>
+                    <?php if ($isOutOfStock): ?><span class="inventory-stock-state is-out"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Out of stock</span><?php elseif ($low): ?><span class="inventory-stock-state is-low"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Low stock</span><?php else: ?><span class="inventory-stock-state is-healthy"><i class="fa-solid fa-check" aria-hidden="true"></i> In stock</span><?php endif; ?>
+                  </td>
+                  <td class="inventory-numeric" data-label="Reorder Level"><?= inventoryQuantityDisplay($it['reorder_level']) ?> <?= e($it['unit']) ?></td>
+                  <td class="inventory-numeric" data-label="Cost / Unit"><?= peso($it['cost_per_unit']) ?></td>
+                  <td data-label="Actions">
+                    <div class="inventory-row-actions">
+                      <button type="button" class="btn btn-sm btn-outline" title="View details" aria-label="View details for <?= e($it['name']) ?>" onclick='openDetailsModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>, <?= json_encode($historyByItem[$it['id']] ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
+                      <button type="button" class="btn btn-sm btn-outline" title="Adjust stock" aria-label="Adjust stock for <?= e($it['name']) ?>" onclick='openAdjustModal(<?= json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i></button>
+                      <button type="button" class="btn btn-sm btn-outline" title="Edit Item" aria-label="Edit <?= e($it['name']) ?>" data-edit-item="<?= base64_encode(json_encode($it, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
+                      <form method="POST" style="display:inline" data-confirm-message="Archive this inventory item? Products using it and its add-ons will be hidden to protect stock accuracy. You can restore them later." data-confirm-title="Archive inventory item?" data-confirm-button="Archive item" data-confirm-icon="fa-box-archive" data-confirm-icon-color="warning" data-confirm-danger="true">
+                        <?= csrfField() ?>
+                        <input type="hidden" name="archive_item" value="1">
+                        <input type="hidden" name="item_id" value="<?= $it['id'] ?>">
+                        <button type="submit" class="btn btn-sm btn-danger" title="Archive item" aria-label="Archive <?= e($it['name']) ?>"><i class="fa-solid fa-box-archive" aria-hidden="true"></i></button>
+                      </form>
                     </div>
-                    <?php if ($type === 'cost_update'): ?>
-                      <div class="log-qty" style="white-space:nowrap">₱<?= number_format((float) ($log['unit_cost_snapshot'] ?? 0), 2) ?> / unit</div>
-                    <?php else: ?>
-                      <?= logQtyHtml($log) ?>
-                    <?php endif; ?>
-                  </div>
-                <?php endif; ?>
-              <?php endforeach; ?>
-            </div>
-          <?php endforeach; ?>
-          <div class="activity-empty" id="activity-filter-empty" hidden>No activity of this type yet.</div>
-        </div>
-        <div class="activity-more" id="activity-more-wrap" hidden>
-          <button type="button" class="btn btn-sm btn-ghost" id="activity-more-btn"></button>
-        </div>
-      <?php endif; ?>
+                  </td>
+                </tr>
+            <?php endforeach;
+            endif; ?>
+            <?php if (!empty($items)): ?>
+              <tr id="inventory-search-empty" hidden>
+                <td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No stock items match your search and category filters.</td>
+              </tr>
+            <?php endif; ?>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
+
+  <aside class="inventory-side-column">
+    <?php if ($expirationAlerts): ?><div class="card">
+        <div class="card-header">
+          <div class="card-title">Expiration Alerts</div><span class="badge badge-cancelled"><?= count($expirationAlerts) ?></span>
+        </div>
+        <div class="card-body expiration-alert-list" style="padding-top:0">
+          <div style="display:grid;gap:8px"><?php foreach ($expirationAlerts as $batch): ?><div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-color)">
+                <div><strong><?= e($batch['name']) ?></strong>
+                  <div class="text-muted" style="font-size:12px">Batch <?= (int)$batch['batch_number'] ?> · <?= inventoryQuantityDisplay($batch['remaining_quantity']) ?> <?= e($batch['unit']) ?></div>
+                </div>
+                <div style="text-align:right;white-space:nowrap;color:var(--text-secondary)"><?= (int)$batch['days_left'] ?>d · <?= e(date('M j', strtotime($batch['expires_at']))) ?></div>
+              </div><?php endforeach; ?></div>
+        </div>
+      </div><?php endif; ?>
+
+    <!-- Recent Activity -->
+    <div class="card activity-card" id="recent-activity">
+      <div class="card-header">
+        <div class="card-title">Stock Activity</div>
+        <form method="GET" class="activity-date-filter" aria-label="Choose activity date">
+          <div class="form-group"><label class="form-label" for="activity-date" style="font-size:12px">Activity date</label><input class="form-control" type="date" name="activity_date" id="activity-date" value="<?= e($activityDate) ?>" onchange="this.form.submit()" aria-label="Show stock activity for date"></div>
+          <?php if ($activityDate !== date('Y-m-d')): ?><a class="btn btn-sm btn-ghost" href="?activity_date=<?= e(date('Y-m-d')) ?>#recent-activity">Today</a><?php endif; ?>
+        </form>
+      </div>
+
+      <div class="activity-filters" role="group" aria-label="Filter activity">
+        <button type="button" class="activity-chip active" data-log-filter="all">All</button>
+        <button type="button" class="activity-chip" data-log-filter="restock">Restock</button>
+        <button type="button" class="activity-chip" data-log-filter="waste">Waste</button>
+        <button type="button" class="activity-chip" data-log-filter="correction">Correction</button>
+        <button type="button" class="activity-chip" data-log-filter="cost_update">Cost changes</button>
+        <button type="button" class="activity-chip" data-log-filter="order">Orders</button>
+      </div>
+
+      <div class="card-body">
+        <?php if (empty($recentLog)): ?>
+          <div class="activity-empty">No stock activity on <?= e($activityDate === date('Y-m-d') ? 'today' : date('M j, Y', strtotime($activityDate))) ?>.</div>
+        <?php else: ?>
+          <div class="activity-scroll">
+            <?php foreach ($logGroups as $dayLabel => $entries): ?>
+              <div data-log-day>
+                <div class="activity-day"><?= e($dayLabel) ?></div>
+                <?php foreach ($entries as $entry): ?>
+                  <?php if ($entry['kind'] === 'order'):
+                    $lines = $entry['lines'];
+                    $count = count($lines);
+                  ?>
+                    <details class="log-order log-type-order" data-log-entry data-log-type="order"
+                      title="<?= e(date('M j, Y g:i A', strtotime($entry['time']))) ?>">
+                      <summary>
+                        <div class="log-icon"><i class="fa-solid fa-receipt"></i></div>
+                        <div class="log-main">
+                          <div class="log-name">Order <?= e($entry['order_number']) ?></div>
+                          <?php if (!empty($entry['products'])): ?>
+                            <div class="log-product-list" aria-label="Products in order">
+                              <span class="log-product-label">Sold</span>
+                              <?php foreach ($entry['products'] as $orderedProduct): ?>
+                                <span class="log-product-chip"><strong><?= inventoryQuantityDisplay($orderedProduct['product_quantity']) ?>×</strong><span class="log-product-name"><?= e($orderedProduct['product_name']) ?></span></span>
+                              <?php endforeach; ?>
+                            </div>
+                          <?php else: ?>
+                            <div class="log-meta log-product-meta">Product details unavailable</div>
+                          <?php endif; ?>
+                          <div class="log-meta log-order-summary-meta"><?= $count ?> ingredient deduction<?= $count !== 1 ? ' entries' : ' entry' ?> · <?= date('g:i A', strtotime($entry['time'])) ?></div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right log-chevron" aria-hidden="true"></i>
+                      </summary>
+                      <div class="log-order-lines">
+                        <?php foreach ($lines as $line): ?>
+                          <div class="log-line">
+                            <span class="log-line-name"><?= e($line['item_name']) ?></span>
+                            <?= logQtyHtml($line) ?>
+                          </div>
+                        <?php endforeach; ?>
+                      </div>
+                    </details>
+
+                  <?php else:
+                    $log = $entry['log'];
+                    $type = in_array($log['reason'], ['restock', 'waste', 'correction', 'cost_update'], true) ? $log['reason'] : 'order';
+                    $meta = $activityMeta[$type];
+                    $detail = $meta['label'];
+                    if ($type === 'order') $detail = ['order_deduction' => 'Order deduction', 'order_reversal' => 'Order reversal', 'sale' => 'Order deduction'][(string) $log['reason']] ?? ucfirst(str_replace('_', ' ', (string) $log['reason']));
+                  ?>
+                    <div class="log-row log-type-<?= $type ?>" data-log-entry data-log-type="<?= $type ?>"
+                      title="<?= e(date('M j, Y g:i A', strtotime($log['created_at']))) ?>">
+                      <div class="log-icon"><i class="fa-solid <?= $meta['icon'] ?>"></i></div>
+                      <div class="log-main">
+                        <div class="log-name"><?= e($log['item_name']) ?></div>
+                        <div class="log-meta"><?= e($detail) ?> · <?= date('g:i A', strtotime($log['created_at'])) ?></div>
+                      </div>
+                      <?php if ($type === 'cost_update'): ?>
+                        <div class="log-qty" style="white-space:nowrap">₱<?= number_format((float) ($log['unit_cost_snapshot'] ?? 0), 2) ?> / unit</div>
+                      <?php else: ?>
+                        <?= logQtyHtml($log) ?>
+                      <?php endif; ?>
+                    </div>
+                  <?php endif; ?>
+                <?php endforeach; ?>
+              </div>
+            <?php endforeach; ?>
+            <div class="activity-empty" id="activity-filter-empty" hidden>No activity of this type yet.</div>
+          </div>
+          <div class="activity-more" id="activity-more-wrap" hidden>
+            <button type="button" class="btn btn-sm btn-ghost" id="activity-more-btn"></button>
+          </div>
+        <?php endif; ?>
+      </div>
+    </div>
     <?php if ($recentWasteItems): ?>
       <div class="card recent-waste-card">
-        <div class="card-header"><div><div class="card-title">Recent Disposal Activity · 7 Days</div><div class="text-muted" style="font-size:12px;margin-top:4px">Latest recorded waste and expiration entries</div></div></div>
+        <div class="card-header">
+          <div>
+            <div class="card-title">Recent Disposal Activity · 7 Days</div>
+            <div class="text-muted" style="font-size:12px;margin-top:4px">Latest recorded waste and expiration entries</div>
+          </div>
+        </div>
         <div class="card-body recent-waste-list">
-          <?php foreach ($recentWasteItems as $waste): $reasonLabel=$recentWasteReasonLabels[$waste['waste_reason']]??ucfirst(str_replace('_',' ',$waste['waste_reason'])); ?>
-            <div class="recent-waste-row"><div class="recent-waste-meta"><strong><?= e($waste['name']) ?></strong><small><?= $waste['batch_number']?'Batch '.(int)$waste['batch_number']:'Batch not recorded' ?> · <?= e($reasonLabel) ?> · <?= e(date('M j, g:i A',strtotime($waste['created_at']))) ?></small></div><span><?= inventoryQuantityDisplay($waste['quantity']) ?> <?= e($waste['unit_snapshot']) ?></span></div>
+          <?php foreach ($recentWasteItems as $waste): $reasonLabel = $recentWasteReasonLabels[$waste['waste_reason']] ?? ucfirst(str_replace('_', ' ', $waste['waste_reason'])); ?>
+            <div class="recent-waste-row">
+              <div class="recent-waste-meta"><strong><?= e($waste['name']) ?></strong><small><?= $waste['batch_number'] ? 'Batch ' . (int)$waste['batch_number'] : 'Batch not recorded' ?> · <?= e($reasonLabel) ?> · <?= e(date('M j, g:i A', strtotime($waste['created_at']))) ?></small></div><span><?= inventoryQuantityDisplay($waste['quantity']) ?> <?= e($waste['unit_snapshot']) ?></span>
+            </div>
           <?php endforeach; ?>
         </div>
       </div>
@@ -1172,12 +1923,24 @@ layoutHeader('Inventory');
       <p class="text-muted" id="stock-alert-description" style="margin:0 0 14px"><?= $lowStockCount ?> item<?= $lowStockCount === 1 ? '' : 's' ?> <?= $lowStockCount === 1 ? 'is' : 'are' ?> at or below the reorder level.</p>
       <div style="overflow-x:auto">
         <table class="data-table">
-          <thead><tr><th>Item</th><th class="num">Available</th><th class="num">Reorder Level</th><th>Status</th><th></th></tr></thead>
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th class="num">Available</th>
+              <th class="num">Reorder Level</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
           <tbody>
-            <tr id="stock-alert-empty" hidden><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No items to show.</td></tr>
+            <tr id="stock-alert-empty" hidden>
+              <td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No items to show.</td>
+            </tr>
             <?php foreach ($stockAlertItems as $lowItem): $isOut = (float)$lowItem['available_quantity'] <= 0; ?>
               <tr data-stock-alert-row data-stock-alert-out="<?= $isOut ? '1' : '0' ?>">
-                <td><strong><?= e($lowItem['name']) ?></strong><div class="text-muted" style="font-size:12px"><?= e($lowItem['category'] ?? 'Other') ?></div></td>
+                <td><strong><?= e($lowItem['name']) ?></strong>
+                  <div class="text-muted" style="font-size:12px"><?= e($lowItem['category'] ?? 'Other') ?></div>
+                </td>
                 <td class="num"><?= inventoryQuantityDisplay(max(0, (float)$lowItem['available_quantity'])) ?> <?= e($lowItem['unit']) ?></td>
                 <td class="num"><?= inventoryQuantityDisplay($lowItem['reorder_level']) ?> <?= e($lowItem['unit']) ?></td>
                 <td><span class="badge badge-<?= $isOut ? 'cancelled' : 'pending' ?>"><?= $isOut ? 'Out of stock' : 'Low stock' ?></span></td>
@@ -1196,38 +1959,70 @@ layoutHeader('Inventory');
 <div class="modal-overlay hidden" id="add-item-modal">
   <section class="modal add-item-modal" role="dialog" aria-modal="true" aria-labelledby="add-item-modal-title">
     <div class="modal-header add-item-modal-header">
-      <div><div class="modal-title" id="add-item-modal-title">Add Inventory Item</div><div class="add-item-modal-subtitle">Set up the item, stock units, and starting batches.</div></div>
+      <div>
+        <div class="modal-title" id="add-item-modal-title">Add Inventory Item</div>
+        <div class="add-item-modal-subtitle">Set up the item, stock units, and starting batches.</div>
+      </div>
       <button type="button" class="modal-close" onclick="closeAddItemModal()" aria-label="Close add inventory item"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body add-item-modal-body">
       <div class="add-item-guidance"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Adding several ingredients? Save each item, then click <strong>Done</strong> when finished.</span></div>
       <section class="add-item-section" aria-labelledby="add-item-details-heading">
-        <div class="add-item-section-heading"><span class="add-item-step">1</span><div><h3 id="add-item-details-heading">Item details</h3><p>Choose a name, category, and stock units.</p></div></div>
+        <div class="add-item-section-heading"><span class="add-item-step">1</span>
+          <div>
+            <h3 id="add-item-details-heading">Item details</h3>
+            <p>Choose a name, category, and stock units.</p>
+          </div>
+        </div>
         <div class="add-item-fields">
           <div class="form-group"><label class="form-label" for="new-item-name">Item name *</label><input type="text" id="new-item-name" class="form-control" required placeholder="e.g. Fresh Milk"></div>
           <div class="form-group"><label class="form-label" for="new-item-category">Category</label><select id="new-item-category" class="form-control"><?php foreach ($inventoryCategories as $categoryOption): ?><option value="<?= e($categoryOption['name']) ?>"><?= e($categoryOption['name']) ?></option><?php endforeach; ?></select></div>
           <div class="form-group"><label class="form-label" for="new-item-unit">Stock unit *</label><input type="text" id="new-item-unit" class="form-control" required placeholder="g, kg, ml, L, pcs" oninput="updateStartingStockPreview()"><small class="text-muted">How you count stock and recipe usage.</small></div>
           <div class="form-group"><label class="form-label" for="new-item-purchase-unit">Purchase unit (optional)</label><input type="text" id="new-item-purchase-unit" class="form-control" placeholder="bottle, carton, bag, or L" oninput="updateStartingStockPreview()"><small class="text-muted">What you buy it as. Leave blank if it is the same as the stock unit.</small></div>
-          <div class="form-group add-item-factor-field"><label class="form-label" for="new-item-purchase-factor">Stock units in one purchase unit</label><div class="add-item-unit-input"><input type="number" min="0.001" step="0.001" id="new-item-purchase-factor" class="form-control" value="1" oninput="limitInventoryDecimalPlaces(this, 3);updateStartingStockPreview()" onblur="normalizeThreeDecimalInput(this);updateStartingStockPreview()"><span id="new-item-stock-unit-suffix" aria-hidden="true">unit</span></div><small class="text-muted">Example: one bottle contains 1 L, so enter 1. Up to 3 decimal places.</small></div>
+          <div class="form-group add-item-factor-field"><label class="form-label" for="new-item-purchase-factor">Stock units in one purchase unit</label>
+            <div class="add-item-unit-input"><input type="number" min="0.001" step="0.001" id="new-item-purchase-factor" class="form-control" value="1" oninput="limitInventoryDecimalPlaces(this, 3);updateStartingStockPreview()" onblur="normalizeThreeDecimalInput(this);updateStartingStockPreview()"><span id="new-item-stock-unit-suffix" aria-hidden="true">unit</span></div><small class="text-muted">Example: one bottle contains 1 L, so enter 1. Up to 3 decimal places.</small>
+          </div>
         </div>
       </section>
       <section class="add-item-section" aria-labelledby="add-item-stock-heading">
-        <div class="add-item-section-heading"><span class="add-item-step">2</span><div><h3 id="add-item-stock-heading">Starting stock</h3><p>Enter each batch separately when expiration dates differ.</p></div></div>
+        <div class="add-item-section-heading"><span class="add-item-step">2</span>
+          <div>
+            <h3 id="add-item-stock-heading">Starting stock</h3>
+            <p>Enter each batch separately when expiration dates differ.</p>
+          </div>
+        </div>
         <label class="add-item-toggle"><input type="checkbox" id="new-item-track-batches"><span><strong>Track expiration by batch</strong><small>Use this for stock that can expire.</small></span></label>
         <div class="form-group add-item-batches"><label class="form-label">Starting batches</label>
           <div id="opening-batches-list" class="opening-batches-list">
-            <div class="opening-batch-row"><div><label class="form-label">Quantity (<span class="purchase-unit-plural">packages</span>)</label><input type="number" min="0" step="0.001" class="form-control opening-batch-quantity" value="0" oninput="limitInventoryDecimalPlaces(this,3);updateStartingStockPreview()" onblur="normalizeThreeDecimalInput(this);updateStartingStockPreview()"></div><div><label class="form-label">Expiration date</label><input type="date" class="form-control opening-batch-expiry" onchange="updateStartingStockPreview()"></div><button type="button" class="btn btn-ghost opening-batch-remove" aria-label="Remove batch" title="Remove batch" onclick="removeOpeningBatchRow(this)" disabled><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>
+            <div class="opening-batch-row">
+              <div><label class="form-label">Quantity (<span class="purchase-unit-plural">packages</span>)</label><input type="number" min="0" step="0.001" class="form-control opening-batch-quantity" value="0" oninput="limitInventoryDecimalPlaces(this,3);updateStartingStockPreview()" onblur="normalizeThreeDecimalInput(this);updateStartingStockPreview()"></div>
+              <div><label class="form-label">Expiration date</label><input type="date" class="form-control opening-batch-expiry" onchange="updateStartingStockPreview()"></div><button type="button" class="btn btn-ghost opening-batch-remove" aria-label="Remove batch" title="Remove batch" onclick="removeOpeningBatchRow(this)" disabled><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
           </div>
           <button type="button" class="btn btn-sm btn-ghost add-opening-batch" onclick="addOpeningBatchRow()"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add another expiration date</button>
           <small class="text-muted add-item-batch-hint">Add a row for each expiration date. Rows with the same date are combined. Enter a date for each positive quantity when expiration tracking is enabled.</small>
         </div>
-        <div class="add-item-stock-bottom"><div class="form-group"><label class="form-label" for="new-item-stock-preview">Total starting stock</label><div id="new-item-stock-preview" class="form-control add-item-stock-preview" aria-live="polite">0 stock units</div><small class="text-muted">Calculated after package conversion.</small></div><div class="form-group"><label class="form-label" for="new-item-reorder">Low-stock alert level</label><input type="number" min="0" step="0.001" id="new-item-reorder" class="form-control" value="0"></div><div class="form-group"><label class="form-label" for="new-item-cost">Cost per stock unit (₱)</label><input type="number" min="0" step="0.01" id="new-item-cost" class="form-control" value="0" onkeydown="if(event.key==='Enter'){event.preventDefault();saveNewInventoryItem();}"></div></div>
+        <div class="add-item-stock-bottom">
+          <div class="form-group"><label class="form-label" for="new-item-stock-preview">Total starting stock</label>
+            <div id="new-item-stock-preview" class="form-control add-item-stock-preview" aria-live="polite">0 stock units</div><small class="text-muted">Calculated after package conversion.</small>
+          </div>
+          <div class="form-group"><label class="form-label" for="new-item-reorder">Low-stock alert level</label><input type="number" min="0" step="0.001" id="new-item-reorder" class="form-control" value="0"></div>
+          <div class="form-group"><label class="form-label" for="new-item-cost">Cost per stock unit (₱)</label><input type="number" min="0" step="0.01" id="new-item-cost" class="form-control" value="0" onkeydown="if(event.key==='Enter'){event.preventDefault();saveNewInventoryItem();}"></div>
+        </div>
       </section>
       <section class="add-item-section add-item-addon-section" aria-labelledby="add-item-addon-heading">
         <label class="add-item-toggle"><input type="checkbox" id="new-item-is-addon" onchange="toggleAddonFields('new')"><span><strong id="add-item-addon-heading">Also offer as a customer add-on</strong><small>Configure the customer option and the stock it consumes.</small></span></label>
         <div id="new-addon-fields" class="add-addon-fields">
           <p class="text-muted add-addon-hint">Stock usage is per customer unit (for example, per pump). The default amount and customer unit are configured separately.</p>
-          <div class="add-item-fields"><div class="form-group"><label class="form-label" for="new-addon-name">Add-on name</label><input type="text" id="new-addon-name" class="form-control" placeholder="e.g. Extra shot"></div><div class="form-group"><label class="form-label" for="new-addon-price">Customer price (₱)</label><input type="number" min="0" step="0.50" id="new-addon-price" class="form-control" value="0"></div><div class="form-group"><label class="form-label" for="new-addon-measure">Customer measurement unit</label><input type="text" id="new-addon-measure" class="form-control" placeholder="pump, shot, scoop, piece" maxlength="40"></div><div class="form-group"><label class="form-label" for="new-addon-default-qty">Default amount</label><input type="number" min="0.001" step="0.001" id="new-addon-default-qty" class="form-control" value="1"></div><div class="form-group"><label class="form-label" for="new-addon-description">Description</label><input type="text" id="new-addon-description" class="form-control" maxlength="500"></div><div class="form-group"><label class="form-label" for="new-addon-qty">Stock used per customer unit</label><input type="number" min="0.001" step="0.001" id="new-addon-qty" class="form-control" value="0.010"><small class="text-muted">Measured in the recipe unit below, then converted into stock units.</small></div><div class="form-group"><label class="form-label" for="new-addon-recipe-unit">Add-on recipe unit</label><input type="text" id="new-addon-recipe-unit" class="form-control" placeholder="Defaults to stock unit"></div></div>
+          <div class="add-item-fields">
+            <div class="form-group"><label class="form-label" for="new-addon-name">Add-on name</label><input type="text" id="new-addon-name" class="form-control" placeholder="e.g. Extra shot"></div>
+            <div class="form-group"><label class="form-label" for="new-addon-price">Customer price (₱)</label><input type="number" min="0" step="0.50" id="new-addon-price" class="form-control" value="0"></div>
+            <div class="form-group"><label class="form-label" for="new-addon-measure">Customer measurement unit</label><input type="text" id="new-addon-measure" class="form-control" placeholder="pump, shot, scoop, piece" maxlength="40"></div>
+            <div class="form-group"><label class="form-label" for="new-addon-default-qty">Default amount</label><input type="number" min="0.001" step="0.001" id="new-addon-default-qty" class="form-control" value="1"></div>
+            <div class="form-group"><label class="form-label" for="new-addon-description">Description</label><input type="text" id="new-addon-description" class="form-control" maxlength="500"></div>
+            <div class="form-group"><label class="form-label" for="new-addon-qty">Stock used per customer unit</label><input type="number" min="0.001" step="0.001" id="new-addon-qty" class="form-control" value="0.010"><small class="text-muted">Measured in the recipe unit below, then converted into stock units.</small></div>
+            <div class="form-group"><label class="form-label" for="new-addon-recipe-unit">Add-on recipe unit</label><input type="text" id="new-addon-recipe-unit" class="form-control" placeholder="Defaults to stock unit"></div>
+          </div>
         </div>
       </section>
     </div>
@@ -1279,7 +2074,10 @@ layoutHeader('Inventory');
 <div class="modal-overlay hidden" id="edit-item-modal">
   <section class="modal add-item-modal" role="dialog" aria-modal="true" aria-labelledby="edit-item-modal-title">
     <div class="modal-header add-item-modal-header">
-      <div><div class="modal-title" id="edit-item-modal-title">Edit Inventory Item</div><div class="add-item-modal-subtitle">Update item setup and stock usage. Use Adjust Stock to change quantities or add batches.</div></div>
+      <div>
+        <div class="modal-title" id="edit-item-modal-title">Edit Inventory Item</div>
+        <div class="add-item-modal-subtitle">Update item setup and stock usage. Use Adjust Stock to change quantities or add batches.</div>
+      </div>
       <button type="button" class="modal-close" onclick="closeEditItemModal()" aria-label="Close edit inventory item"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
     <form method="POST" class="edit-item-form">
@@ -1289,17 +2087,29 @@ layoutHeader('Inventory');
       <div class="modal-body add-item-modal-body">
         <div class="add-item-guidance"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Changing the stock unit is restricted once the item is used in recipes or has stock history, because that could change how deductions are interpreted.</span></div>
         <section class="add-item-section" aria-labelledby="edit-item-details-heading">
-          <div class="add-item-section-heading"><span class="add-item-step">1</span><div><h3 id="edit-item-details-heading">Item details</h3><p>Keep the same stock units used in recipes and stock counts.</p></div></div>
+          <div class="add-item-section-heading"><span class="add-item-step">1</span>
+            <div>
+              <h3 id="edit-item-details-heading">Item details</h3>
+              <p>Keep the same stock units used in recipes and stock counts.</p>
+            </div>
+          </div>
           <div class="add-item-fields">
             <div class="form-group"><label class="form-label" for="edit-item-name">Item name *</label><input type="text" name="name" id="edit-item-name" class="form-control" maxlength="120" required></div>
             <div class="form-group"><label class="form-label" for="edit-item-category">Category</label><select name="category" id="edit-item-category" class="form-control"><?php foreach ($inventoryCategories as $categoryOption): ?><option value="<?= e($categoryOption['name']) ?>"><?= e($categoryOption['name']) ?></option><?php endforeach; ?></select></div>
             <div class="form-group"><label class="form-label" for="edit-item-unit">Stock unit *</label><input type="text" name="unit" id="edit-item-unit" class="form-control" maxlength="20" required><small class="text-muted">How you count stock and recipe usage. Changing it may be blocked if this item is already in use.</small></div>
             <div class="form-group"><label class="form-label" for="edit-item-purchase-unit">Purchase unit (optional)</label><input type="text" name="purchase_unit" id="edit-item-purchase-unit" class="form-control" maxlength="20" placeholder="bottle, carton, bag, or L"><small class="text-muted">What you buy it as. Leave blank if it is the same as the stock unit.</small></div>
-            <div class="form-group add-item-factor-field"><label class="form-label" for="edit-item-purchase-factor">Stock units in one purchase unit</label><div class="add-item-unit-input"><input type="number" name="purchase_to_stock_factor" id="edit-item-purchase-factor" class="form-control" min="0.001" max="1000000000" step="0.001" required oninput="limitInventoryDecimalPlaces(this, 3)" onblur="normalizeThreeDecimalInput(this)"><span id="edit-item-stock-unit-suffix" aria-hidden="true">unit</span></div><small class="text-muted">Example: one bottle contains 1 L, so enter 1. Up to 3 decimal places.</small></div>
+            <div class="form-group add-item-factor-field"><label class="form-label" for="edit-item-purchase-factor">Stock units in one purchase unit</label>
+              <div class="add-item-unit-input"><input type="number" name="purchase_to_stock_factor" id="edit-item-purchase-factor" class="form-control" min="0.001" max="1000000000" step="0.001" required oninput="limitInventoryDecimalPlaces(this, 3)" onblur="normalizeThreeDecimalInput(this)"><span id="edit-item-stock-unit-suffix" aria-hidden="true">unit</span></div><small class="text-muted">Example: one bottle contains 1 L, so enter 1. Up to 3 decimal places.</small>
+            </div>
           </div>
         </section>
         <section class="add-item-section" aria-labelledby="edit-item-stock-heading">
-          <div class="add-item-section-heading"><span class="add-item-step">2</span><div><h3 id="edit-item-stock-heading">Stock settings</h3><p>Set the warning level and current cost used for stock valuation.</p></div></div>
+          <div class="add-item-section-heading"><span class="add-item-step">2</span>
+            <div>
+              <h3 id="edit-item-stock-heading">Stock settings</h3>
+              <p>Set the warning level and current cost used for stock valuation.</p>
+            </div>
+          </div>
           <label class="add-item-toggle"><input type="checkbox" name="batch_tracking_enabled" id="edit-item-track-batches" value="1"><span><strong>Track expiration by batch</strong><small>Use this for stock that can expire. New stock receipts need their own expiration date.</small></span></label>
           <div class="add-item-stock-bottom">
             <div class="form-group"><label class="form-label" for="edit-item-reorder">Low-stock alert level</label><input type="number" min="0" step="0.001" name="reorder_level" id="edit-item-reorder" class="form-control" oninput="limitInventoryDecimalPlaces(this, 3)" onblur="normalizeThreeDecimalInput(this)"></div>
@@ -1353,7 +2163,12 @@ layoutHeader('Inventory');
       <div class="text-muted" style="font-size:12px;margin-bottom:10px">Remaining stock is grouped by expiration date. Matching dates appear together with their total quantity.</div>
       <div style="overflow-x:auto;margin-bottom:16px">
         <table class="data-table">
-          <thead><tr><th>Expiration Date</th><th class="num">Remaining Quantity</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Expiration Date</th>
+              <th class="num">Remaining Quantity</th>
+            </tr>
+          </thead>
           <tbody id="details-batches-body"></tbody>
         </table>
       </div>
@@ -1492,15 +2307,15 @@ layoutHeader('Inventory');
     const rows = [...modal.querySelectorAll('[data-stock-alert-row]')];
     let visibleCount = 0;
     rows.forEach(row => {
-      row.hidden = mode === 'out'
-        ? row.dataset.stockAlertOut !== '1'
-        : row.dataset.stockAlertOut === '1';
+      row.hidden = mode === 'out' ?
+        row.dataset.stockAlertOut !== '1' :
+        row.dataset.stockAlertOut === '1';
       if (!row.hidden) visibleCount++;
     });
     document.getElementById('low-stock-modal-title').textContent = mode === 'out' ? 'Out of Stock Items' : 'Low Stock Items';
-    document.getElementById('stock-alert-description').textContent = mode === 'out'
-      ? visibleCount + (visibleCount === 1 ? ' item has no available stock.' : ' items have no available stock.')
-      : visibleCount + (visibleCount === 1 ? ' item is' : ' items are') + ' at or below the reorder level.';
+    document.getElementById('stock-alert-description').textContent = mode === 'out' ?
+      visibleCount + (visibleCount === 1 ? ' item has no available stock.' : ' items have no available stock.') :
+      visibleCount + (visibleCount === 1 ? ' item is' : ' items are') + ' at or below the reorder level.';
     document.getElementById('stock-alert-empty').hidden = visibleCount > 0;
     modal.classList.remove('hidden');
     modal.querySelector('.modal-close').focus();
@@ -1517,7 +2332,9 @@ layoutHeader('Inventory');
   function formatInventoryQuantity(value) {
     const quantity = Number(value);
     if (!Number.isFinite(quantity)) return '0';
-    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(quantity);
+    return new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: 3
+    }).format(quantity);
   }
 
   function normalizeThreeDecimalInput(input) {
@@ -1593,7 +2410,9 @@ layoutHeader('Inventory');
 
   function syncOpeningBatchRemoveButtons() {
     const rows = [...document.querySelectorAll('#opening-batches-list .opening-batch-row')];
-    rows.forEach(row => { row.querySelector('.opening-batch-remove').disabled = rows.length === 1; });
+    rows.forEach(row => {
+      row.querySelector('.opening-batch-remove').disabled = rows.length === 1;
+    });
   }
 
   function resetOpeningBatchRows() {
@@ -1738,9 +2557,13 @@ layoutHeader('Inventory');
       batches.forEach(batch => {
         const tr = document.createElement('tr');
         const expirationCell = document.createElement('td');
-        expirationCell.textContent = batch.expires_at
-          ? new Date(`${batch.expires_at}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-          : 'No expiration date';
+        expirationCell.textContent = batch.expires_at ?
+          new Date(`${batch.expires_at}T00:00:00`).toLocaleDateString(undefined, {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric'
+          }) :
+          'No expiration date';
         const quantityCell = document.createElement('td');
         quantityCell.className = 'num';
         quantityCell.textContent = `${formatInventoryQuantity(batch.remaining_quantity)} ${item.unit}`;
@@ -1756,7 +2579,16 @@ layoutHeader('Inventory');
     } else {
       itemHistory.forEach(entry => {
         const tr = document.createElement('tr');
-        const labels = { restock: 'Restock', waste: 'Waste', correction: 'Correction', sale_daily: 'Total deductions', sale: 'Order deduction', order_deduction: 'Order deduction', order_reversal: 'Order reversal', cost_update: 'Cost updated' };
+        const labels = {
+          restock: 'Restock',
+          waste: 'Waste',
+          correction: 'Correction',
+          sale_daily: 'Total deductions',
+          sale: 'Order deduction',
+          order_deduction: 'Order deduction',
+          order_reversal: 'Order reversal',
+          cost_update: 'Cost updated'
+        };
         const activity = labels[entry.reason] || entry.reason;
         const qty = Number(entry.change);
         const change = entry.reason === 'cost_update' ? '—' : `${qty > 0 ? '+' : ''}${formatInventoryQuantity(qty)} ${item.unit}`;
@@ -1797,9 +2629,9 @@ layoutHeader('Inventory');
     amount.min = isRestock ? '0.001' : '';
     amount.placeholder = isRestock ? `Amount to add in ${unit}` : `Positive or negative amount in ${unit}`;
     document.getElementById('adjust-amount-label').textContent = isRestock ? `Quantity to add (${unit})` : `Stock change (+/- ${unit})`;
-    document.getElementById('adjust-amount-hint').textContent = isRestock
-      ? `Enter the amount in ${unit}, the same unit used for recipes and on-hand stock.`
-      : `Enter a positive amount to increase stock or a negative amount to decrease it, in ${unit}.`;
+    document.getElementById('adjust-amount-hint').textContent = isRestock ?
+      `Enter the amount in ${unit}, the same unit used for recipes and on-hand stock.` :
+      `Enter a positive amount to increase stock or a negative amount to decrease it, in ${unit}.`;
     document.getElementById('adjust-cost-wrap').style.display = isRestock ? 'block' : 'none';
     document.getElementById('adjust-restock-cost').required = isRestock;
   }

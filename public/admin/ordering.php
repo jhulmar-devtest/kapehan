@@ -130,9 +130,11 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes, bool $ha
       $measureAmountRaw = is_scalar($measureAmountRaw) ? trim((string) $measureAmountRaw) : '';
       $measureAmount = null;
       if ($measureLabel !== '' || $measureAmountRaw !== '') {
-        if ($measureLabel === '' || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,29}$/u', $measureLabel)
+        if (
+          $measureLabel === '' || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,29}$/u', $measureLabel)
           || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $measureAmountRaw)
-          || (float) $measureAmountRaw <= 0 || (float) $measureAmountRaw > 999999999) {
+          || (float) $measureAmountRaw <= 0 || (float) $measureAmountRaw > 999999999
+        ) {
           throw new RuntimeException('A serving measure needs both a name (such as pump) and a positive amount in the selected recipe unit.');
         }
         $measureAmount = round((float) $measureAmountRaw, 3);
@@ -194,8 +196,12 @@ function adminSaveProductSetup(PDO $db, int $productId, bool $hasSizes, bool $ha
     foreach ($sweetenerRows as $sweetener) {
       foreach ($sweetnessDefinitions as $percent => $_definition) {
         $insertSweetener->execute([
-          $levelIds[$percent], $sweetener['item_id'], $sweetener['unit'], $sweetener['dispense_label'],
-          $sweetener['quantity_per_dispense'], $sweetener['amounts'][$percent],
+          $levelIds[$percent],
+          $sweetener['item_id'],
+          $sweetener['unit'],
+          $sweetener['dispense_label'],
+          $sweetener['quantity_per_dispense'],
+          $sweetener['amounts'][$percent],
         ]);
       }
     }
@@ -436,7 +442,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_category'])) {
     redirect(APP_URL . '/admin/ordering.php?tab=categories');
   }
   if ($parentId !== null) {
-  $parentCheck = $db->prepare('SELECT id FROM categories WHERE id = ? AND parent_id IS NULL AND archived_at IS NULL');
+    $parentCheck = $db->prepare('SELECT id FROM categories WHERE id = ? AND parent_id IS NULL AND archived_at IS NULL');
     $parentCheck->execute([$parentId]);
     if (!$parentCheck->fetchColumn()) {
       flash('global', 'Choose a valid top-level category, or leave it blank to create one.', 'error');
@@ -627,39 +633,56 @@ layoutHeader('Menu');
 <div id="ordering-tab-products" style="<?= $activeSubtab === 'products' ? '' : 'display:none' ?>">
   <style>
     .menu-tab-bar {
-      display:flex;
-      flex-wrap:nowrap;
-      gap:5px;
-      overflow-x:auto;
-      padding:6px;
-      border:1px solid var(--border-color);
-      border-radius:var(--radius-lg);
-      background:var(--surface-raised);
-      scrollbar-width:thin;
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 5px;
+      overflow-x: auto;
+      padding: 6px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      background: var(--surface-raised);
+      scrollbar-width: thin;
     }
+
     #orderingSubTabs .tab-btn {
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-      gap:8px;
-      flex:0 0 auto;
-      min-height:40px;
-      padding:0 14px;
-      border:1px solid transparent;
-      border-radius:var(--radius-md);
-      color:var(--text-secondary);
-      white-space:nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      min-height: 40px;
+      padding: 0 14px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      color: var(--text-secondary);
+      white-space: nowrap;
     }
-    #orderingSubTabs .tab-btn:hover { background:var(--surface-color); color:var(--text-color); }
+
+    #orderingSubTabs .tab-btn:hover {
+      background: var(--surface-color);
+      color: var(--text-color);
+    }
+
     #orderingSubTabs .tab-btn.active {
-      border-color:var(--border-color);
-      background:var(--surface-color);
-      color:var(--primary-color);
-      box-shadow:var(--shadow-xs);
+      border-color: var(--border-color);
+      background: var(--surface-color);
+      color: var(--primary-color);
+      box-shadow: var(--shadow-xs);
     }
-    .ordering-section-head { margin:0 0 18px; }
-    .ordering-section-head h2 { font-size:1.25rem; letter-spacing:-.02em; }
-    .ordering-section-head p { font-size:.84rem; }
+
+    .ordering-section-head {
+      margin: 0 0 18px;
+    }
+
+    .ordering-section-head h2 {
+      font-size: 1.25rem;
+      letter-spacing: -.02em;
+    }
+
+    .ordering-section-head p {
+      font-size: .84rem;
+    }
+
     .ordering-summary-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -705,7 +728,7 @@ layoutHeader('Menu');
       gap: 14px;
       padding: 14px 18px;
       border-bottom: 1px solid var(--border-color);
-      background:var(--surface-raised);
+      background: var(--surface-raised);
     }
 
     .product-search {
@@ -739,7 +762,7 @@ layoutHeader('Menu');
       overflow-x: auto;
       padding: 0 0 10px;
       margin-bottom: 14px;
-      scrollbar-width:thin;
+      scrollbar-width: thin;
     }
 
     .product-filter-label {
@@ -748,13 +771,13 @@ layoutHeader('Menu');
       color: var(--text-muted);
       white-space: nowrap;
       margin-right: 4px;
-      text-transform:uppercase;
-      letter-spacing:.045em;
+      text-transform: uppercase;
+      letter-spacing: .045em;
     }
 
     .product-filter-bar .tab-btn {
       white-space: nowrap;
-      border-radius:999px;
+      border-radius: 999px;
     }
 
     .product-cell {
@@ -790,20 +813,85 @@ layoutHeader('Menu');
       white-space: nowrap
     }
 
-    .product-list-card { overflow:hidden; border:1px solid var(--border-color); }
-    .product-table-wrap { overflow-x:auto; }
-    .product-table-wrap .data-table { min-width:760px; margin:0; }
-    .product-table-wrap .data-table thead th { padding-top:12px; padding-bottom:12px; background:var(--surface-raised); color:var(--text-muted); font-size:.72rem; letter-spacing:.045em; text-transform:uppercase; }
-    .product-table-wrap .data-table tbody tr { transition:background-color .15s ease; }
-    .product-table-wrap .data-table tbody tr:hover:not([hidden]) { background:var(--surface-raised); }
-    .product-table-wrap .data-table tbody td { vertical-align:middle; }
-    .product-table-wrap .data-table th:nth-child(2) { min-width:140px; }
-    .product-table-wrap .data-table th:nth-child(3),.product-table-wrap .data-table th:nth-child(4),.product-table-wrap .data-table th:nth-child(5) { white-space:nowrap; }
-    .product-empty-state { display:grid; justify-items:center; gap:7px; padding:34px 18px; text-align:center; }
-    .product-empty-state > i { margin-bottom:2px; color:var(--primary-color); font-size:1.5rem; }
-    .product-empty-state strong { color:var(--text-color); font-size:.95rem; }
-    .product-empty-state small { max-width:420px; color:var(--text-muted); font-size:.8rem; }
-    .product-empty-actions { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:6px; }
+    .product-list-card {
+      overflow: hidden;
+      border: 1px solid var(--border-color);
+    }
+
+    .product-table-wrap {
+      overflow-x: auto;
+    }
+
+    .product-table-wrap .data-table {
+      min-width: 760px;
+      margin: 0;
+    }
+
+    .product-table-wrap .data-table thead th {
+      padding-top: 12px;
+      padding-bottom: 12px;
+      background: var(--surface-raised);
+      color: var(--text-muted);
+      font-size: .72rem;
+      letter-spacing: .045em;
+      text-transform: uppercase;
+    }
+
+    .product-table-wrap .data-table tbody tr {
+      transition: background-color .15s ease;
+    }
+
+    .product-table-wrap .data-table tbody tr:hover:not([hidden]) {
+      background: var(--surface-raised);
+    }
+
+    .product-table-wrap .data-table tbody td {
+      vertical-align: middle;
+    }
+
+    .product-table-wrap .data-table th:nth-child(2) {
+      min-width: 140px;
+    }
+
+    .product-table-wrap .data-table th:nth-child(3),
+    .product-table-wrap .data-table th:nth-child(4),
+    .product-table-wrap .data-table th:nth-child(5) {
+      white-space: nowrap;
+    }
+
+    .product-empty-state {
+      display: grid;
+      justify-items: center;
+      gap: 7px;
+      padding: 34px 18px;
+      text-align: center;
+    }
+
+    .product-empty-state>i {
+      margin-bottom: 2px;
+      color: var(--primary-color);
+      font-size: 1.5rem;
+    }
+
+    .product-empty-state strong {
+      color: var(--text-color);
+      font-size: .95rem;
+    }
+
+    .product-empty-state small {
+      max-width: 420px;
+      color: var(--text-muted);
+      font-size: .8rem;
+    }
+
+    .product-empty-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
 
     .product-status {
       display: flex;
@@ -823,7 +911,11 @@ layoutHeader('Menu');
       min-width: 0;
     }
 
-    .product-status-copy .badge { align-self:flex-start; width:max-content; max-width:100%; }
+    .product-status-copy .badge {
+      align-self: flex-start;
+      width: max-content;
+      max-width: 100%;
+    }
 
     .product-status-note {
       font-size: .72rem;
@@ -849,17 +941,43 @@ layoutHeader('Menu');
       .product-search {
         width: 100%
       }
-      .ordering-section-head .page-header-actions { width:100%; }
-      .ordering-section-head .page-header-actions .btn { flex:1; }
+
+      .ordering-section-head .page-header-actions {
+        width: 100%;
+      }
+
+      .ordering-section-head .page-header-actions .btn {
+        flex: 1;
+      }
     }
+
     @media(max-width:480px) {
-      .ordering-summary-grid { grid-template-columns:1fr; }
-      .ordering-summary { padding:12px 14px; }
-      #orderingSubTabs .tab-btn { min-height:38px; padding:0 11px; font-size:.8rem; }
-      #ordering-tab-categories .category-summary-grid,#ordering-tab-sizes .size-summary-grid { grid-template-columns:1fr; }
+      .ordering-summary-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .ordering-summary {
+        padding: 12px 14px;
+      }
+
+      #orderingSubTabs .tab-btn {
+        min-height: 38px;
+        padding: 0 11px;
+        font-size: .8rem;
+      }
+
+      #ordering-tab-categories .category-summary-grid,
+      #ordering-tab-sizes .size-summary-grid {
+        grid-template-columns: 1fr;
+      }
     }
+
     @media(min-width:481px) and (max-width:760px) {
-      #ordering-tab-categories .category-summary-grid,#ordering-tab-sizes .size-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+
+      #ordering-tab-categories .category-summary-grid,
+      #ordering-tab-sizes .size-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
     }
   </style>
   <div class="ordering-section-head">
@@ -1482,13 +1600,36 @@ layoutHeader('Menu');
           background: var(--surface-raised)
         }
 
-        .addons-catalog-stat i { color: var(--primary-color) }
-        .addons-catalog-stat span { display: block; color: var(--text-muted); font-size: .72rem }
-        .addons-catalog-stat strong { display: block; font-size: 1rem; font-variant-numeric: tabular-nums }
+        .addons-catalog-stat i {
+          color: var(--primary-color)
+        }
 
-        .addons-catalog-toolbar select { width: 150px }
-        .addon-catalog-action { white-space: nowrap }
-        .addon-stock-summary { min-width: 180px; max-width: 320px; white-space: normal; line-height: 1.45 }
+        .addons-catalog-stat span {
+          display: block;
+          color: var(--text-muted);
+          font-size: .72rem
+        }
+
+        .addons-catalog-stat strong {
+          display: block;
+          font-size: 1rem;
+          font-variant-numeric: tabular-nums
+        }
+
+        .addons-catalog-toolbar select {
+          width: 150px
+        }
+
+        .addon-catalog-action {
+          white-space: nowrap
+        }
+
+        .addon-stock-summary {
+          min-width: 180px;
+          max-width: 320px;
+          white-space: normal;
+          line-height: 1.45
+        }
 
         @media(max-width:600px) {
           .addons-catalog-toolbar {
@@ -1500,19 +1641,34 @@ layoutHeader('Menu');
             max-width: none
           }
 
-          .addons-catalog-summary { grid-template-columns: 1fr 1fr }
-          .addons-catalog-toolbar select { width: 100% }
+          .addons-catalog-summary {
+            grid-template-columns: 1fr 1fr
+          }
+
+          .addons-catalog-toolbar select {
+            width: 100%
+          }
         }
       </style>
       <div class="addons-catalog-note"><i class="fa-solid fa-circle-info"></i><span>Manage activation here. Add-on names, prices, and stock portions are configured from <a href="<?= APP_URL ?>/admin/inventory.php" style="font-weight:700">Inventory</a>. Product assignments are managed in each product’s setup.</span></div>
       <div class="addons-catalog-summary" aria-live="polite">
-        <div class="addons-catalog-stat"><i class="fa-solid fa-circle-check"></i><div><span>Active</span><strong id="addons-active-count">—</strong></div></div>
-        <div class="addons-catalog-stat"><i class="fa-solid fa-circle-pause"></i><div><span>Inactive</span><strong id="addons-inactive-count">—</strong></div></div>
-        <div class="addons-catalog-stat"><i class="fa-solid fa-link"></i><div><span>Product assignments</span><strong id="addons-assignment-count">—</strong></div></div>
+        <div class="addons-catalog-stat"><i class="fa-solid fa-circle-check"></i>
+          <div><span>Active</span><strong id="addons-active-count">—</strong></div>
+        </div>
+        <div class="addons-catalog-stat"><i class="fa-solid fa-circle-pause"></i>
+          <div><span>Inactive</span><strong id="addons-inactive-count">—</strong></div>
+        </div>
+        <div class="addons-catalog-stat"><i class="fa-solid fa-link"></i>
+          <div><span>Product assignments</span><strong id="addons-assignment-count">—</strong></div>
+        </div>
       </div>
       <div class="addons-catalog-toolbar">
         <label class="addons-catalog-search"><i class="fa-solid fa-magnifying-glass"></i><input id="addons-list-search" type="search" class="form-control" aria-label="Search add-ons" placeholder="Search add-ons or stock items" autocomplete="off"></label>
-        <select id="addons-status-filter" class="form-control" aria-label="Filter add-ons by status"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+        <select id="addons-status-filter" class="form-control" aria-label="Filter add-ons by status">
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
         <span class="text-muted" id="addons-list-count" style="font-size:.82rem">Loading add-ons…</span>
       </div>
 
@@ -1664,11 +1820,11 @@ layoutHeader('Menu');
       const active = addon.status === 'active';
       const stockReady = Number(addon.stock_item_count) > 0 && Number(addon.stock_item_count) === Number(addon.active_stock_item_count);
       const searchText = [addon.name, addon.stock_summary || ''].join(' ').toLowerCase();
-      const action = active
-        ? `<button type="button" class="btn btn-sm btn-ghost addon-catalog-action" onclick="toggleCatalogAddon(${Number(addon.id)},'inactive',this)"><i class="fa-solid fa-pause"></i> Deactivate</button>`
-        : stockReady
-          ? `<button type="button" class="btn btn-sm btn-outline addon-catalog-action" onclick="toggleCatalogAddon(${Number(addon.id)},'active',this)"><i class="fa-solid fa-play"></i> Activate</button>`
-          : '<span class="text-muted" title="Configure an active inventory stock item before activation">Fix stock first</span>';
+      const action = active ?
+        `<button type="button" class="btn btn-sm btn-ghost addon-catalog-action" onclick="toggleCatalogAddon(${Number(addon.id)},'inactive',this)"><i class="fa-solid fa-pause"></i> Deactivate</button>` :
+        stockReady ?
+        `<button type="button" class="btn btn-sm btn-outline addon-catalog-action" onclick="toggleCatalogAddon(${Number(addon.id)},'active',this)"><i class="fa-solid fa-play"></i> Activate</button>` :
+        '<span class="text-muted" title="Configure an active inventory stock item before activation">Fix stock first</span>';
       const stockText = addon.stock_summary || 'No stock item linked';
       const readiness = stockReady ? '' : '<small class="text-muted" style="display:block;margin-top:3px">Needs active stock setup</small>';
       return `<tr data-addon-search="${e(searchText)}" data-addon-status="${active?'active':'inactive'}">
@@ -1692,7 +1848,11 @@ layoutHeader('Menu');
     formData.append('status', nextStatus);
     formData.append('csrf_token', document.querySelector('meta[name="csrf-token"]')?.content || '');
     try {
-      const response = await fetch(addonStatusUrl, { method: 'POST', body: formData, credentials: 'same-origin' });
+      const response = await fetch(addonStatusUrl, {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin'
+      });
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.error || 'Could not update this add-on.');
       showToast(`Add-on ${nextStatus === 'active' ? 'activated' : 'deactivated'}.`, 'success');

@@ -21,18 +21,30 @@ if ($search !== '') $filterText .= ' · Search: ' . $search;
 $data[] = [['Current stock snapshot · ' . $filterText, 'Subtitle', 9]];
 $data[] = [['Generated ' . $generatedAt . ' · Stock value uses on-hand quantity × current unit cost', 'Subtitle', 9]];
 $data[] = [
-  ['Inventory item', 'Header', 25], ['Category', 'Header', 17], ['On hand', 'Header', 12],
-  ['Unit', 'Header', 10], ['Reserved', 'Header', 12], ['Available', 'Header', 12],
-  ['Reorder level', 'Header', 14], ['Status', 'Header', 14], ['Cost / unit', 'Header', 15], ['Stock value', 'Header', 16],
+  ['Inventory item', 'Header', 25],
+  ['Category', 'Header', 17],
+  ['On hand', 'Header', 12],
+  ['Unit', 'Header', 10],
+  ['Reserved', 'Header', 12],
+  ['Available', 'Header', 12],
+  ['Reorder level', 'Header', 14],
+  ['Status', 'Header', 14],
+  ['Cost / unit', 'Header', 15],
+  ['Stock value', 'Header', 16],
 ];
 
 foreach ($rows as $row) {
   $data[] = [
-    [(string) $row['name'], 'Text', null], [(string) $row['category'], 'Text', null],
-    [(float) $row['quantity_on_hand'], 'Quantity', null], [(string) $row['unit'], 'Text', null],
-    [(float) $row['reserved_quantity'], 'Quantity', null], [(float) $row['available_quantity'], 'Quantity', null],
-    [(float) $row['reorder_level'], 'Quantity', null], [$row['is_out_of_stock'] ? 'Out of stock' : ($row['is_low'] ? 'Low stock' : 'In stock'), $row['is_out_of_stock'] || $row['is_low'] ? 'LowStatus' : 'Status', null],
-    [(float) $row['cost_per_unit'], 'Currency', null], [(float) $row['stock_value'], 'Currency', null],
+    [(string) $row['name'], 'Text', null],
+    [(string) $row['category'], 'Text', null],
+    [(float) $row['quantity_on_hand'], 'Quantity', null],
+    [(string) $row['unit'], 'Text', null],
+    [(float) $row['reserved_quantity'], 'Quantity', null],
+    [(float) $row['available_quantity'], 'Quantity', null],
+    [(float) $row['reorder_level'], 'Quantity', null],
+    [$row['is_out_of_stock'] ? 'Out of stock' : ($row['is_low'] ? 'Low stock' : 'In stock'), $row['is_out_of_stock'] || $row['is_low'] ? 'LowStatus' : 'Status', null],
+    [(float) $row['cost_per_unit'], 'Currency', null],
+    [(float) $row['stock_value'], 'Currency', null],
   ];
 }
 if ($rows) {
@@ -40,9 +52,16 @@ if ($rows) {
 }
 
 $styleMap = [
-  'Title' => 'sTitle', 'Subtitle' => 'sSubtitle', 'Header' => 'sHeader', 'Quantity' => 'sQuantity',
-  'Currency' => 'sCurrency', 'Status' => 'sStatus', 'LowStatus' => 'sLowStatus', 'Total' => 'sTotal',
-  'TotalCurrency' => 'sTotalCurrency', 'Text' => 'sText',
+  'Title' => 'sTitle',
+  'Subtitle' => 'sSubtitle',
+  'Header' => 'sHeader',
+  'Quantity' => 'sQuantity',
+  'Currency' => 'sCurrency',
+  'Status' => 'sStatus',
+  'LowStatus' => 'sLowStatus',
+  'Total' => 'sTotal',
+  'TotalCurrency' => 'sTotalCurrency',
+  'Text' => 'sText',
 ];
 $rowCount = count($data);
 $xmlRows = '';

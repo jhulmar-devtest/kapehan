@@ -650,16 +650,26 @@ layoutHeader('Walk-in POS', '');
   }
 
   @media (min-width: 1101px) {
-    .pos-grid { grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); }
+    .pos-grid {
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+    }
   }
 
   @media (max-width: 1100px) {
-    .filter-bar-wrap { top: calc(var(--header-h) + 76px); }
+    .filter-bar-wrap {
+      top: calc(var(--header-h) + 76px);
+    }
   }
 
   @media (max-width: 700px) {
-    .pos-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 9px; }
-    .filter-bar-wrap { top: calc(var(--header-h) + 76px); }
+    .pos-grid {
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 9px;
+    }
+
+    .filter-bar-wrap {
+      top: calc(var(--header-h) + 76px);
+    }
   }
 
   .pos-card {
@@ -832,14 +842,48 @@ layoutHeader('Walk-in POS', '');
     color: var(--primary-color);
   }
 
-  .pos-card-footer { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-  .pos-card-add { display:inline-flex; align-items:center; gap:5px; min-height:30px; padding:4px 9px; border-radius:999px; color:var(--primary-color); background:var(--primary-subtle); font-size:10px; font-weight:800; white-space:nowrap; }
-  .pos-card.in-cart .pos-card-add { color:#fff; background:var(--primary-color); }
+  .pos-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .pos-card-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    color: var(--primary-color);
+    background: var(--primary-subtle);
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  .pos-card.in-cart .pos-card-add {
+    color: #fff;
+    background: var(--primary-color);
+  }
 
   @media (hover: none) {
-    .pos-card:hover { border-color:var(--border-color); box-shadow:var(--shadow-xs); transform:none; }
-    .pos-card:hover .pos-card-img img { transform:none; }
-    .pos-card:active { border-color:var(--primary-color); background:var(--primary-subtle); transform:scale(.99); }
+    .pos-card:hover {
+      border-color: var(--border-color);
+      box-shadow: var(--shadow-xs);
+      transform: none;
+    }
+
+    .pos-card:hover .pos-card-img img {
+      transform: none;
+    }
+
+    .pos-card:active {
+      border-color: var(--primary-color);
+      background: var(--primary-subtle);
+      transform: scale(.99);
+    }
   }
 
   .pos-no-results {
@@ -1261,8 +1305,13 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pos-totals-line.loyalty-saving .lbl,
-  .pos-totals-line.loyalty-saving .val { color: #16834b; }
-  .pos-totals-line.loyalty-saving .val { background: #e9f8ef; }
+  .pos-totals-line.loyalty-saving .val {
+    color: #16834b;
+  }
+
+  .pos-totals-line.loyalty-saving .val {
+    background: #e9f8ef;
+  }
 
   .loyalty-pos-box {
     margin-top: 12px;
@@ -1271,38 +1320,220 @@ layoutHeader('Walk-in POS', '');
     border-radius: 14px;
     background: var(--surface-raised);
   }
-  .loyalty-pos-head { display:flex; align-items:flex-start; gap:10px; margin-bottom:12px; }
-  .loyalty-pos-icon { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; border-radius:11px; color:#16834b; background:#e9f8ef; }
-  .loyalty-pos-title { margin:0; font-size:13px; font-weight:800; color:var(--text-primary); }
-  .loyalty-pos-subtitle { margin:3px 0 0; font-size:11px; line-height:1.4; color:var(--text-muted); }
-  .loyalty-search-label { display:block; margin:0 0 4px; font-size:10px; font-weight:800; letter-spacing:.04em; color:var(--text-muted); }
-  .loyalty-identity-row { display:grid; grid-template-columns:100px minmax(0,1fr); gap:8px; }
-  .loyalty-search-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
-  .loyalty-search-actions .btn { min-height:36px; padding:7px 9px; }
-  .loyalty-customer-result { display:grid; grid-template-columns:28px minmax(0,1fr) auto; align-items:center; gap:8px; min-height:54px; margin-top:10px; padding:9px 10px; border:1px solid var(--border-color); border-radius:11px; background:var(--surface-color); }
-  .loyalty-result-icon { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; color:var(--text-muted); background:var(--surface-raised); }
-  .loyalty-result-copy { min-width:0; }
-  .loyalty-result-title { display:block; overflow:hidden; color:var(--text-primary); font-size:11px; font-weight:800; text-overflow:ellipsis; white-space:nowrap; }
-  .loyalty-result-detail { display:block; margin-top:2px; color:var(--text-muted); font-size:10px; line-height:1.35; }
-  .loyalty-balance-badge { padding:5px 7px; border-radius:999px; color:#137443; background:#e9f8ef; font-size:10px; font-weight:800; white-space:nowrap; }
-  .loyalty-customer-result[data-state="success"] { border-color:#b9e4ca; background:#f7fcf8; }
-  .loyalty-customer-result[data-state="success"] .loyalty-result-icon { color:#16834b; background:#e9f8ef; }
-  .loyalty-customer-result[data-state="error"] { border-color:#f1c6c3; background:#fff9f8; }
-  .loyalty-customer-result[data-state="error"] .loyalty-result-icon { color:var(--primary-color); background:var(--primary-subtle); }
-  .loyalty-redemption-heading { margin:13px 0 7px; font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--text-muted); }
-  .loyalty-redemption-option { padding:10px; border:1px solid var(--border-color); border-radius:11px; background:var(--surface-color); }
-  .loyalty-redemption-option + .loyalty-redemption-option { margin-top:7px; }
-  .loyalty-option-label { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:800; color:var(--text-primary); cursor:pointer; }
-  .loyalty-option-label input { flex:0 0 auto; accent-color:#16834b; }
-  .loyalty-option-help { display:block; margin:4px 0 0 23px; color:var(--text-muted); font-size:10px; line-height:1.4; }
-  .loyalty-reward-select { margin-top:8px; font-size:11px; }
-  .loyalty-redemption-option:has(input:checked) { border-color:#95d5ad; box-shadow:0 0 0 2px rgba(22,131,75,.08); }
-  .loyalty-redemption-option:has(input:disabled) { opacity:.68; }
-  .loyalty-points-preview { display:flex; align-items:flex-start; gap:8px; margin-top:9px; padding:9px 10px; border-radius:10px; color:#41604c; background:#edf7f0; font-size:10px; line-height:1.45; }
-  .loyalty-points-preview i { margin-top:1px; color:#16834b; }
+
+  .loyalty-pos-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .loyalty-pos-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    color: #16834b;
+    background: #e9f8ef;
+  }
+
+  .loyalty-pos-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--text-primary);
+  }
+
+  .loyalty-pos-subtitle {
+    margin: 3px 0 0;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
+
+  .loyalty-search-label {
+    display: block;
+    margin: 0 0 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    color: var(--text-muted);
+  }
+
+  .loyalty-identity-row {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .loyalty-search-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .loyalty-search-actions .btn {
+    min-height: 36px;
+    padding: 7px 9px;
+  }
+
+  .loyalty-customer-result {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 54px;
+    margin-top: 10px;
+    padding: 9px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 11px;
+    background: var(--surface-color);
+  }
+
+  .loyalty-result-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: var(--text-muted);
+    background: var(--surface-raised);
+  }
+
+  .loyalty-result-copy {
+    min-width: 0;
+  }
+
+  .loyalty-result-title {
+    display: block;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .loyalty-result-detail {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.35;
+  }
+
+  .loyalty-balance-badge {
+    padding: 5px 7px;
+    border-radius: 999px;
+    color: #137443;
+    background: #e9f8ef;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  .loyalty-customer-result[data-state="success"] {
+    border-color: #b9e4ca;
+    background: #f7fcf8;
+  }
+
+  .loyalty-customer-result[data-state="success"] .loyalty-result-icon {
+    color: #16834b;
+    background: #e9f8ef;
+  }
+
+  .loyalty-customer-result[data-state="error"] {
+    border-color: #f1c6c3;
+    background: #fff9f8;
+  }
+
+  .loyalty-customer-result[data-state="error"] .loyalty-result-icon {
+    color: var(--primary-color);
+    background: var(--primary-subtle);
+  }
+
+  .loyalty-redemption-heading {
+    margin: 13px 0 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .loyalty-redemption-option {
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 11px;
+    background: var(--surface-color);
+  }
+
+  .loyalty-redemption-option+.loyalty-redemption-option {
+    margin-top: 7px;
+  }
+
+  .loyalty-option-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .loyalty-option-label input {
+    flex: 0 0 auto;
+    accent-color: #16834b;
+  }
+
+  .loyalty-option-help {
+    display: block;
+    margin: 4px 0 0 23px;
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.4;
+  }
+
+  .loyalty-reward-select {
+    margin-top: 8px;
+    font-size: 11px;
+  }
+
+  .loyalty-redemption-option:has(input:checked) {
+    border-color: #95d5ad;
+    box-shadow: 0 0 0 2px rgba(22, 131, 75, .08);
+  }
+
+  .loyalty-redemption-option:has(input:disabled) {
+    opacity: .68;
+  }
+
+  .loyalty-points-preview {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 9px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    color: #41604c;
+    background: #edf7f0;
+    font-size: 10px;
+    line-height: 1.45;
+  }
+
+  .loyalty-points-preview i {
+    margin-top: 1px;
+    color: #16834b;
+  }
 
   @media(max-width:480px) {
-    .loyalty-identity-row { grid-template-columns:88px minmax(0,1fr); }
+    .loyalty-identity-row {
+      grid-template-columns: 88px minmax(0, 1fr);
+    }
   }
 
   .pos-totals-line.total-final {
@@ -1735,28 +1966,155 @@ layoutHeader('Walk-in POS', '');
     margin-top: 1px;
   }
 
-  .walkin-prep-panel { margin-bottom:16px; border:1px solid var(--border-color); border-radius:var(--radius-lg); background:var(--surface-color); box-shadow:var(--shadow-xs); overflow:hidden; }
-  .walkin-prep-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 16px; border-bottom:1px solid var(--border-color); }
-  .walkin-prep-title { display:flex; align-items:center; gap:9px; font-size:13px; font-weight:800; }
-  .walkin-prep-title i { color:var(--primary-color); }
-  .walkin-prep-count { display:inline-flex; align-items:center; padding:4px 9px; border-radius:999px; color:var(--status-preparing); background:var(--status-preparing-bg); font-size:11px; font-weight:800; }
-  .walkin-prep-list { display:grid; gap:0; }
-  .walkin-prep-ticket { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:14px; padding:13px 16px; border-bottom:1px solid var(--border-color); }
-  .walkin-prep-ticket:last-child { border-bottom:0; }
-  .walkin-prep-ticket-main { min-width:0; }
-  .walkin-prep-ticket-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; font-weight:800; }
-  .walkin-prep-elapsed { color:var(--text-muted); font-size:11px; font-weight:600; }
-  .walkin-prep-items { display:grid; gap:7px; margin-top:8px; color:var(--text-secondary); font-size:12px; line-height:1.4; }
-  .walkin-prep-item { min-width:0; }
-  .walkin-prep-item + .walkin-prep-item { padding-top:7px; border-top:1px solid var(--border-color); }
-  .walkin-prep-item-name { color:var(--text-color); font-size:12px; font-weight:800; overflow-wrap:anywhere; }
-  .walkin-prep-item-options { margin:2px 0 0 14px; color:var(--text-muted); font-size:11px; overflow-wrap:anywhere; }
-  .walkin-prep-addons { display:grid; gap:2px; margin:3px 0 0 14px; }
-  .walkin-prep-addon { color:var(--primary-color); font-size:11px; font-weight:700; overflow-wrap:anywhere; }
-  .walkin-prep-ticket-total { margin-top:3px; color:var(--text-muted); font-size:11px; }
-  .walkin-prep-complete { white-space:nowrap; }
-  .walkin-prep-empty { padding:14px 16px; color:var(--text-muted); font-size:12px; }
-  @media(max-width:640px) { .walkin-prep-ticket { grid-template-columns:1fr; gap:10px; } .walkin-prep-complete { width:100%; } }
+  .walkin-prep-panel {
+    margin-bottom: 16px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--surface-color);
+    box-shadow: var(--shadow-xs);
+    overflow: hidden;
+  }
+
+  .walkin-prep-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .walkin-prep-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+    font-weight: 800;
+  }
+
+  .walkin-prep-title i {
+    color: var(--primary-color);
+  }
+
+  .walkin-prep-count {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 9px;
+    border-radius: 999px;
+    color: var(--status-preparing);
+    background: var(--status-preparing-bg);
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  .walkin-prep-list {
+    display: grid;
+    gap: 0;
+  }
+
+  .walkin-prep-ticket {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .walkin-prep-ticket:last-child {
+    border-bottom: 0;
+  }
+
+  .walkin-prep-ticket-main {
+    min-width: 0;
+  }
+
+  .walkin-prep-ticket-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .walkin-prep-elapsed {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .walkin-prep-items {
+    display: grid;
+    gap: 7px;
+    margin-top: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .walkin-prep-item {
+    min-width: 0;
+  }
+
+  .walkin-prep-item+.walkin-prep-item {
+    padding-top: 7px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .walkin-prep-item-name {
+    color: var(--text-color);
+    font-size: 12px;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+  }
+
+  .walkin-prep-item-options {
+    margin: 2px 0 0 14px;
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .walkin-prep-addons {
+    display: grid;
+    gap: 2px;
+    margin: 3px 0 0 14px;
+  }
+
+  .walkin-prep-addon {
+    color: var(--primary-color);
+    font-size: 11px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .walkin-prep-ticket-total {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  .walkin-prep-complete {
+    white-space: nowrap;
+  }
+
+  .walkin-prep-empty {
+    padding: 14px 16px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  @media(max-width:640px) {
+    .walkin-prep-ticket {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .walkin-prep-complete {
+      width: 100%;
+    }
+  }
 </style>
 
 <?php showFlash('global'); ?>
@@ -1807,7 +2165,9 @@ layoutHeader('Walk-in POS', '');
         <button type="button" class="btn btn-ghost btn-sm" id="walkin-prep-refresh" onclick="refreshWalkinPrepQueue(true)" aria-label="Refresh walk-in preparation queue"><i class="fa-solid fa-rotate-right"></i></button>
       </div>
     </div>
-    <div class="walkin-prep-list" id="walkin-prep-list"><div class="walkin-prep-empty">Checking active walk-in tickets…</div></div>
+    <div class="walkin-prep-list" id="walkin-prep-list">
+      <div class="walkin-prep-empty">Checking active walk-in tickets…</div>
+    </div>
   </section>
 
   <div class="pos-menu">
@@ -2214,7 +2574,9 @@ layoutHeader('Walk-in POS', '');
             const detail = document.createElement('div');
             detail.className = 'walkin-prep-addon';
             const amount = Number(addon.measurement_amount || 0) * Number(addon.quantity_per_product || 1);
-            const formattedAmount = amount.toLocaleString(undefined, {maximumFractionDigits: 3});
+            const formattedAmount = amount.toLocaleString(undefined, {
+              maximumFractionDigits: 3
+            });
             detail.textContent = `+ ${addon.name} · ${formattedAmount} ${addon.unit} per drink`;
             addons.appendChild(detail);
           });
@@ -2243,7 +2605,11 @@ layoutHeader('Walk-in POS', '');
     walkinPrepQueueLoading = true;
     if (refresh) refresh.disabled = true;
     try {
-      const response = await fetch(`${POS_APP_URL}/api/walkin-prep-queue.php`, { headers: { 'Accept': 'application/json' } });
+      const response = await fetch(`${POS_APP_URL}/api/walkin-prep-queue.php`, {
+        headers: {
+          'Accept': 'application/json'
+        }
+      });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.message || 'Could not load active walk-in tickets.');
       renderWalkinPrepQueue(data.orders || []);
@@ -2270,7 +2636,9 @@ layoutHeader('Walk-in POS', '');
           'Content-Type': 'application/json',
           'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
         },
-        body: JSON.stringify({ order_id: orderId })
+        body: JSON.stringify({
+          order_id: orderId
+        })
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.message || 'Could not complete this ticket.');
@@ -2278,7 +2646,11 @@ layoutHeader('Walk-in POS', '');
     } catch (error) {
       button.disabled = false;
       button.innerHTML = oldLabel;
-      alertModal(error.message || 'Could not complete this ticket.', { title: 'Preparation ticket', icon: 'fa-circle-exclamation', iconColor: 'warning' });
+      alertModal(error.message || 'Could not complete this ticket.', {
+        title: 'Preparation ticket',
+        icon: 'fa-circle-exclamation',
+        iconColor: 'warning'
+      });
     }
   }
 
@@ -2299,7 +2671,9 @@ layoutHeader('Walk-in POS', '');
   let loyaltyQrBusy = false;
   const loyaltyQrVideo = document.getElementById('loyaltyQrVideo');
   const loyaltyQrCanvas = document.getElementById('loyaltyQrCanvas');
-  const loyaltyQrContext = loyaltyQrCanvas.getContext('2d', { willReadFrequently: true });
+  const loyaltyQrContext = loyaltyQrCanvas.getContext('2d', {
+    willReadFrequently: true
+  });
 
   function getSubtotal() {
     return Object.values(cart).reduce((s, i) => s + i.price * i.qty, 0);
@@ -2466,7 +2840,16 @@ layoutHeader('Walk-in POS', '');
     }
     setLoyaltyQrStatus('Requesting camera access…');
     try {
-      loyaltyQrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } } });
+      loyaltyQrStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: {
+            ideal: 'environment'
+          },
+          width: {
+            ideal: 1280
+          }
+        }
+      });
       loyaltyQrVideo.srcObject = loyaltyQrStream;
       await new Promise((resolve, reject) => {
         if (loyaltyQrVideo.readyState >= 1) return resolve();
@@ -2510,7 +2893,9 @@ layoutHeader('Walk-in POS', '');
       loyaltyQrCanvas.height = loyaltyQrVideo.videoHeight;
       loyaltyQrContext.drawImage(loyaltyQrVideo, 0, 0, loyaltyQrCanvas.width, loyaltyQrCanvas.height);
       const pixels = loyaltyQrContext.getImageData(0, 0, loyaltyQrCanvas.width, loyaltyQrCanvas.height);
-      const code = jsQR(pixels.data, pixels.width, pixels.height, { inversionAttempts: 'attemptBoth' });
+      const code = jsQR(pixels.data, pixels.width, pixels.height, {
+        inversionAttempts: 'attemptBoth'
+      });
       if (code?.data) {
         loyaltyQrBusy = true;
         stopLoyaltyQrCamera();
@@ -2526,8 +2911,13 @@ layoutHeader('Walk-in POS', '');
     try {
       const response = await fetch(`${POS_APP_URL}/api/loyalty-customer-lookup.php`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || '' },
-        body: JSON.stringify({ qr_data: qrData })
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
+        },
+        body: JSON.stringify({
+          qr_data: qrData
+        })
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.message || 'Loyalty QR lookup failed.');
@@ -2688,7 +3078,9 @@ layoutHeader('Walk-in POS', '');
       const noteHtml = item.note ? '<div class="pos-item-note">' + e(item.note) + '</div>' : '';
       const addonsHtml = (item.addonDetails || []).length ?
         '<div class="pos-item-addons" aria-label="Selected add-ons">' + item.addonDetails.map(addon => {
-          const amount = Number(addon.measurementAmount || 0).toLocaleString(undefined, {maximumFractionDigits: 3});
+          const amount = Number(addon.measurementAmount || 0).toLocaleString(undefined, {
+            maximumFractionDigits: 3
+          });
           return '<div class="pos-item-addon"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>' + e(addon.name) + ' · ' + e(amount) + ' ' + e(addon.unit) + ' per drink</span></div>';
         }).join('') + '</div>' : '';
 
@@ -2744,11 +3136,11 @@ layoutHeader('Walk-in POS', '');
       fin = getFinancials(getSubtotal());
     }
     if (_loyaltyCustomer && generalHint) {
-      generalHint.textContent = generalCheckbox.checked && generalBlocks > 0
-        ? `Using ${generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts · saves ₱${(generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount)).toFixed(2)}.`
-        : generalBlocks > 0
-          ? `Available now: ${generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts for ₱${(generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount)).toFixed(2)} off.`
-        : `₱${Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount).toFixed(2)} off per ${Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts; points and order total limit redemption.`;
+      generalHint.textContent = generalCheckbox.checked && generalBlocks > 0 ?
+        `Using ${generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts · saves ₱${(generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount)).toFixed(2)}.` :
+        generalBlocks > 0 ?
+        `Available now: ${generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts for ₱${(generalBlocks * Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount)).toFixed(2)} off.` :
+        `₱${Number(POS_LOYALTY_REDEMPTION_RULES.discount_amount).toFixed(2)} off per ${Number(POS_LOYALTY_REDEMPTION_RULES.points_step)} pts; points and order total limit redemption.`;
     }
     const redeemControl = document.getElementById('pos-redeem-points');
     if (redeemControl.checked && fin.loyaltyPoints < 1) {
@@ -3350,7 +3742,11 @@ layoutHeader('Walk-in POS', '');
     white-space: normal;
   }
 
-  .pm-sugar-btn .sweetness-option-detail { font-size: .74rem; line-height: 1.35; font-weight: 500; }
+  .pm-sugar-btn .sweetness-option-detail {
+    font-size: .74rem;
+    line-height: 1.35;
+    font-weight: 500;
+  }
 
   .pm-sugar-btn:hover {
     border-color: var(--primary-color);
@@ -3372,7 +3768,7 @@ layoutHeader('Walk-in POS', '');
 
   .pm-addon-row {
     display: grid;
-    grid-template-columns: minmax(0,1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 12px;
     padding: 10px 12px;
@@ -3388,9 +3784,9 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-addon-select:focus-visible {
-    outline:3px solid color-mix(in srgb,var(--primary-color) 28%,transparent);
-    outline-offset:2px;
-    border-radius:var(--radius-sm);
+    outline: 3px solid color-mix(in srgb, var(--primary-color) 28%, transparent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
   }
 
   .pm-addon-row input {
@@ -3419,25 +3815,101 @@ layoutHeader('Walk-in POS', '');
 
   .pm-addon-name {
     flex: 1;
-    display:flex;
-    flex-direction:column;
-    gap:3px;
-    min-width:0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
     color: var(--text-color);
   }
 
-  .pm-addon-name strong { font-size:.88rem; font-weight:700; line-height:1.25; }
-  .pm-addon-meta { color:var(--text-muted); font-size:.74rem; font-weight:500; line-height:1.35; }
-  .pm-addon-select { display:flex; align-items:center; gap:10px; width:100%; min-width:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
-  .pm-addon-qty { display:inline-flex; align-items:center; gap:4px; flex:none; padding:3px; border:1px solid var(--border-color); border-radius:11px; background:var(--surface-color); box-shadow:var(--shadow-xs); }
-  .pm-addon-qty-label { padding:0 4px 0 6px; color:var(--text-muted); font-size:.66rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
-  .pm-addon-qty button { display:grid; place-items:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; background:var(--surface-raised); color:var(--text-color); font-size:1.15rem; line-height:1; cursor:pointer; transition:background-color .15s ease,color .15s ease; }
-  .pm-addon-qty button:hover { background:var(--primary-subtle); color:var(--primary-color); }
-  .pm-addon-qty b { min-width:22px; color:var(--text-color); font-size:.9rem; font-variant-numeric:tabular-nums; text-align:center; }
+  .pm-addon-name strong {
+    font-size: .88rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .pm-addon-meta {
+    color: var(--text-muted);
+    font-size: .74rem;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+
+  .pm-addon-select {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .pm-addon-qty {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    padding: 3px;
+    border: 1px solid var(--border-color);
+    border-radius: 11px;
+    background: var(--surface-color);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .pm-addon-qty-label {
+    padding: 0 4px 0 6px;
+    color: var(--text-muted);
+    font-size: .66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+
+  .pm-addon-qty button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: var(--surface-raised);
+    color: var(--text-color);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease;
+  }
+
+  .pm-addon-qty button:hover {
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+  }
+
+  .pm-addon-qty b {
+    min-width: 22px;
+    color: var(--text-color);
+    font-size: .9rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
 
   @media(max-width:480px) {
-    .pm-addon-row { grid-template-columns:minmax(0,1fr); gap:8px; }
-    .pm-addon-qty { justify-self:start; margin-left:32px; }
+    .pm-addon-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .pm-addon-qty {
+      justify-self: start;
+      margin-left: 32px;
+    }
   }
 
   .pm-addon-price {
@@ -3485,14 +3957,63 @@ layoutHeader('Walk-in POS', '');
     background: var(--surface-color);
   }
 
-  .pm-footer-main { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
-  .pm-footer-actions { display:grid; min-width:0; gap:8px; }
-  .pm-split-help { display:block; padding:0; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
-  .pm-combination-help { max-width:62ch; }
-  .pm-split-btn { width:100%; min-height:40px; padding:8px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-color); color:var(--text-secondary); font:inherit; font-size:.8rem; font-weight:700; line-height:1.25; cursor:pointer; transition:background-color .15s ease,border-color .15s ease,color .15s ease; }
-  .pm-split-btn:hover:not(:disabled) { border-color:var(--primary-color); background:var(--primary-subtle); color:var(--primary-color); }
-  .pm-split-btn:disabled { cursor:not-allowed; opacity:.5; }
-  .pm-split-btn[hidden],.pm-split-help[hidden],#pm-add-another-btn[hidden] { display:none !important; }
+  .pm-footer-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+
+  .pm-footer-actions {
+    display: grid;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .pm-split-help {
+    display: block;
+    padding: 0;
+    color: var(--text-muted);
+    font-size: .72rem;
+    line-height: 1.4;
+  }
+
+  .pm-combination-help {
+    max-width: 62ch;
+  }
+
+  .pm-split-btn {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--surface-color);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: .8rem;
+    font-weight: 700;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+
+  .pm-split-btn:hover:not(:disabled) {
+    border-color: var(--primary-color);
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+  }
+
+  .pm-split-btn:disabled {
+    cursor: not-allowed;
+    opacity: .5;
+  }
+
+  .pm-split-btn[hidden],
+  .pm-split-help[hidden],
+  #pm-add-another-btn[hidden] {
+    display: none !important;
+  }
 
   .pm-qty-ctrl {
     display: flex;
@@ -3529,11 +4050,32 @@ layoutHeader('Walk-in POS', '');
     color: var(--text-on-primary);
   }
 
-  .pm-qty-btn.minus { color: var(--status-cancelled); }
-  .pm-qty-btn.minus:hover:not(:disabled) { background: var(--status-cancelled); border-color: var(--status-cancelled); color: var(--text-on-primary); }
-  .pm-qty-btn:active:not(:disabled) { transform: scale(.94); }
-  .pm-qty-btn:disabled { background: var(--surface-raised); color: var(--text-muted); box-shadow: none; cursor: not-allowed; opacity: .45; }
-  .pm-qty-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .pm-qty-btn.minus {
+    color: var(--status-cancelled);
+  }
+
+  .pm-qty-btn.minus:hover:not(:disabled) {
+    background: var(--status-cancelled);
+    border-color: var(--status-cancelled);
+    color: var(--text-on-primary);
+  }
+
+  .pm-qty-btn:active:not(:disabled) {
+    transform: scale(.94);
+  }
+
+  .pm-qty-btn:disabled {
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: .45;
+  }
+
+  .pm-qty-btn:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
 
   .pm-qty-num {
     width: 48px;
@@ -3556,8 +4098,8 @@ layoutHeader('Walk-in POS', '');
   }
 
   .pm-add-btn {
-    width:100%;
-    min-width:0;
+    width: 100%;
+    min-width: 0;
     height: 48px;
     background: var(--primary-color);
     color: var(--text-on-primary);
@@ -3587,10 +4129,23 @@ layoutHeader('Walk-in POS', '');
   }
 
   @media(max-width:520px) {
-    .pm-footer { padding:10px 14px 14px; gap:8px; }
-    .pm-footer-main { grid-template-columns:1fr; gap:8px; }
-    .pm-qty-ctrl { justify-content:center; }
-    .pm-combination-help { max-width:none; }
+    .pm-footer {
+      padding: 10px 14px 14px;
+      gap: 8px;
+    }
+
+    .pm-footer-main {
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .pm-qty-ctrl {
+      justify-content: center;
+    }
+
+    .pm-combination-help {
+      max-width: none;
+    }
   }
 
   .pm-unit-lbl {
@@ -3655,18 +4210,18 @@ layoutHeader('Walk-in POS', '');
           <input type="number" id="pm-qty" class="pm-qty-num" aria-label="Quantity to add" value="1" min="1" max="99" step="1" inputmode="numeric" oninput="posRecalc()" onclick="this.select()">
           <button type="button" class="pm-qty-btn plus" id="pm-qty-plus" aria-label="Increase quantity" onclick="posChangeQty(1)">+</button>
         </div>
-      <div class="pm-footer-actions">
-        <small class="pm-split-help" id="pm-split-help" hidden>Split moves this quantity to a new line; the remaining drinks keep their current options.</small>
-        <button type="button" class="pm-split-btn" id="pm-split-btn" onclick="posAddToCart(true)" hidden>Split selected quantity into separate line</button>
-        <button type="button" class="pm-split-btn" id="pm-add-another-btn" onclick="posAddToCart(false,true)"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Add this group &amp; customize another</button>
-        <button class="pm-add-btn" id="pm-add-btn" onclick="posAddToCart()">
-          <i class="fa-solid fa-cart-plus" id="pm-add-icon"></i> <span id="pm-add-label">Add to Order</span>
-          <div class="pm-price-col">
-            <span class="pm-unit-lbl">each <span id="pm-unit"></span></span>
-            <span class="pm-total-lbl" id="pm-total"></span>
-          </div>
-        </button>
-      </div>
+        <div class="pm-footer-actions">
+          <small class="pm-split-help" id="pm-split-help" hidden>Split moves this quantity to a new line; the remaining drinks keep their current options.</small>
+          <button type="button" class="pm-split-btn" id="pm-split-btn" onclick="posAddToCart(true)" hidden>Split selected quantity into separate line</button>
+          <button type="button" class="pm-split-btn" id="pm-add-another-btn" onclick="posAddToCart(false,true)"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Add this group &amp; customize another</button>
+          <button class="pm-add-btn" id="pm-add-btn" onclick="posAddToCart()">
+            <i class="fa-solid fa-cart-plus" id="pm-add-icon"></i> <span id="pm-add-label">Add to Order</span>
+            <div class="pm-price-col">
+              <span class="pm-unit-lbl">each <span id="pm-unit"></span></span>
+              <span class="pm-total-lbl" id="pm-total"></span>
+            </div>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -3674,7 +4229,12 @@ layoutHeader('Walk-in POS', '');
 
 <script>
   const POS_SIZES = <?= json_encode(array_map(static fn($s) => ['label' => $s['label'], 'adj' => (float) $s['price_adjustment']], $posSizeOptions), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-  const POS_LEGACY_SWEETNESS = {'No Sugar':0,'50% Sugar':50,'Less Sugar':75,'Full Sugar':100};
+  const POS_LEGACY_SWEETNESS = {
+    'No Sugar': 0,
+    '50% Sugar': 50,
+    'Less Sugar': 75,
+    'Full Sugar': 100
+  };
 
   let _posStockRequest = 0;
   let _posSweetnessRequest = 0;
@@ -3715,7 +4275,9 @@ layoutHeader('Walk-in POS', '');
       sweetnessError: false,
       hasAddons: !!hasAddons,
       addons: [],
-      addonQuantities: existingItem ? {...(existingItem.addonQuantities || {})} : {},
+      addonQuantities: existingItem ? {
+        ...(existingItem.addonQuantities || {})
+      } : {},
       editKey: existingItem ? editKey : null,
       selectedAddonIds: existingItem ? [...(existingItem.addonIds || [])].map(Number) : [],
       stockEstimate: null,
@@ -3797,16 +4359,19 @@ layoutHeader('Walk-in POS', '');
     try {
       const sizeIdx = [...document.querySelectorAll('.pm-size-btn')].findIndex(button => button.classList.contains('active'));
       const sizeLabel = _pos.hasSizes ? (POS_SIZES[sizeIdx]?.label || '') : '';
-      const params = new URLSearchParams({product_id: String(_pos.id), size_label: sizeLabel});
+      const params = new URLSearchParams({
+        product_id: String(_pos.id),
+        size_label: sizeLabel
+      });
       const response = await fetch(`${POS_APP_URL}/api/sweetness-options.php?${params}`);
       const data = await response.json();
       if (modalRequest !== _posModalRequest || sweetnessRequest !== _posSweetnessRequest) return;
       if (!response.ok || !data.success) throw new Error(data.error || 'Could not load sweetness options.');
       _pos.sweetnessOptions = Array.isArray(data.options) ? data.options : [];
       const wanted = Number(preferredPercent);
-      const selected = _pos.sweetnessOptions.find(option => Number(option.percent) === wanted)
-        || _pos.sweetnessOptions.find(option => Number(option.percent) === 100)
-        || _pos.sweetnessOptions[0];
+      const selected = _pos.sweetnessOptions.find(option => Number(option.percent) === wanted) ||
+        _pos.sweetnessOptions.find(option => Number(option.percent) === 100) ||
+        _pos.sweetnessOptions[0];
       _pos.sweetnessPercent = selected ? Number(selected.percent) : null;
       const container = document.getElementById('pm-sweetness-options');
       container.innerHTML = _pos.sweetnessOptions.map(option => {
@@ -3843,36 +4408,54 @@ layoutHeader('Walk-in POS', '');
       container.innerHTML = '<div class="pm-no-addons">No add-ons available for this product.</div>';
       return;
     }
-    _pos.selectedAddonIds.forEach(id => { if (!_pos.addonQuantities[id]) _pos.addonQuantities[id] = 1; });
+    _pos.selectedAddonIds.forEach(id => {
+      if (!_pos.addonQuantities[id]) _pos.addonQuantities[id] = 1;
+    });
     const draw = group => group.map(addon => {
-      const id = Number(addon.id), selected = _pos.selectedAddonIds.includes(id), count = Number(_pos.addonQuantities[id] || 1);
+      const id = Number(addon.id),
+        selected = _pos.selectedAddonIds.includes(id),
+        count = Number(_pos.addonQuantities[id] || 1);
       const measurement = `${Number(addon.default_quantity || 1).toLocaleString(undefined,{maximumFractionDigits:3})} ${e(addon.measurement_unit || 'serving')}`;
       return `<div class="pm-addon-row"><input type="checkbox" class="pm-addon-cb" data-id="${id}" ${selected?'checked':''} tabindex="-1" aria-hidden="true"><button type="button" class="pm-addon-select" data-addon-select="${id}" role="checkbox" aria-checked="${selected?'true':'false'}" aria-label="Select ${e(addon.name)}, ₱${Number(addon.price).toFixed(2)} each" onclick="posToggleAddonAndRefocus(${id})"><span class="pm-addon-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span><span class="pm-addon-name"><strong>${e(addon.name)}</strong>${addon.description?`<small class="pm-addon-meta">${e(addon.description)}</small>`:''}<small class="pm-addon-meta">${measurement} · ₱${Number(addon.price).toFixed(2)} each</small></span></button>${selected ? `<span class="pm-addon-qty" role="group" aria-label="Quantity of ${e(addon.name)}"><span class="pm-addon-qty-label">Qty</span><button type="button" data-addon-qty-btn="${id}-minus" onclick="posChangeAddonQtyAndRefocus(${id},-1)" aria-label="Remove one ${e(addon.name)}">−</button><b aria-live="polite">${count}</b><button type="button" data-addon-qty-btn="${id}-plus" onclick="posChangeAddonQtyAndRefocus(${id},1)" aria-label="Add one ${e(addon.name)}">+</button></span>` : ''}</div>`;
     }).join('');
-    const recommended = addons.filter(a => a.is_recommended), explore = addons.filter(a => !a.is_recommended);
+    const recommended = addons.filter(a => a.is_recommended),
+      explore = addons.filter(a => !a.is_recommended);
     container.innerHTML = (recommended.length ? `<strong class="pm-section-label">⭐ Recommended Add-ons</strong>${draw(recommended)}` : '') + (explore.length ? `<strong class="pm-section-label" style="display:block;margin-top:12px">Explore More Add-ons</strong>${draw(explore)}` : '');
   }
 
   function posToggleAddon(id) {
     const index = _pos.selectedAddonIds.indexOf(Number(id));
-    if (index < 0) { _pos.selectedAddonIds.push(Number(id)); _pos.addonQuantities[id] = 1; }
-    else { _pos.selectedAddonIds.splice(index, 1); delete _pos.addonQuantities[id]; }
-    renderAddonsList(_pos.addons); posRecalc(); posUpdateStockEstimate();
+    if (index < 0) {
+      _pos.selectedAddonIds.push(Number(id));
+      _pos.addonQuantities[id] = 1;
+    } else {
+      _pos.selectedAddonIds.splice(index, 1);
+      delete _pos.addonQuantities[id];
+    }
+    renderAddonsList(_pos.addons);
+    posRecalc();
+    posUpdateStockEstimate();
   }
 
   function posToggleAddonAndRefocus(id) {
     posToggleAddon(id);
-    document.querySelector(`[data-addon-select="${id}"]`)?.focus({preventScroll: true});
+    document.querySelector(`[data-addon-select="${id}"]`)?.focus({
+      preventScroll: true
+    });
   }
 
   function posChangeAddonQtyAndRefocus(id, delta) {
     posChangeAddonQty(id, delta);
-    document.querySelector(`[data-addon-qty-btn="${id}-${delta < 0 ? 'minus' : 'plus'}"]`)?.focus({preventScroll: true});
+    document.querySelector(`[data-addon-qty-btn="${id}-${delta < 0 ? 'minus' : 'plus'}"]`)?.focus({
+      preventScroll: true
+    });
   }
 
   function posChangeAddonQty(id, delta) {
     _pos.addonQuantities[id] = Math.max(1, Math.min(20, Number(_pos.addonQuantities[id] || 1) + delta));
-    renderAddonsList(_pos.addons); posRecalc(); posUpdateStockEstimate();
+    renderAddonsList(_pos.addons);
+    posRecalc();
+    posUpdateStockEstimate();
   }
 
   function posCurrentProductQty() {
@@ -3927,8 +4510,18 @@ layoutHeader('Walk-in POS', '');
     const box = document.getElementById('pm-stock-info');
     const addButton = document.getElementById('pm-add-btn');
     if (!_pos.id || !box || !addButton) return;
-    if (_pos.sweetnessLoading) { _pos.stockLoading = true; addButton.disabled = true; return; }
-    if (_pos.sweetnessError) { _pos.stockLoading = false; addButton.disabled = true; box.style.display = ''; box.textContent = 'Sweetness options could not be loaded. Close and reopen this item to try again.'; return; }
+    if (_pos.sweetnessLoading) {
+      _pos.stockLoading = true;
+      addButton.disabled = true;
+      return;
+    }
+    if (_pos.sweetnessError) {
+      _pos.stockLoading = false;
+      addButton.disabled = true;
+      box.style.display = '';
+      box.textContent = 'Sweetness options could not be loaded. Close and reopen this item to try again.';
+      return;
+    }
     const requestId = ++_posStockRequest;
     _pos.stockRequest = requestId;
     _pos.stockLoading = true;
@@ -3947,7 +4540,10 @@ layoutHeader('Walk-in POS', '');
       if (POS_SIZES[sizeIdx]?.label) params.set('size_label', POS_SIZES[sizeIdx].label);
     }
     if (_pos.sweetnessPercent !== null) params.set('sweetness_percent', String(_pos.sweetnessPercent));
-    document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => { params.append('addon_ids[]', cb.dataset.id); params.append(`addon_quantities[${cb.dataset.id}]`, _pos.addonQuantities[cb.dataset.id] || 1); });
+    document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => {
+      params.append('addon_ids[]', cb.dataset.id);
+      params.append(`addon_quantities[${cb.dataset.id}]`, _pos.addonQuantities[cb.dataset.id] || 1);
+    });
     try {
       const response = await fetch(`${POS_APP_URL}/api/product-stock-estimate.php?${params.toString()}`);
       const result = await response.json();
@@ -4016,7 +4612,10 @@ layoutHeader('Walk-in POS', '');
     });
     let addonTotal = 0;
     if (_pos.hasAddons && _pos.addons.length > 0)
-      document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => { const addon = _pos.addons.find(a => Number(a.id) === Number(cb.dataset.id)); addonTotal += Number(addon?.price || 0) * Number(_pos.addonQuantities[cb.dataset.id] || 1); });
+      document.querySelectorAll('.pm-addon-cb:checked').forEach(cb => {
+        const addon = _pos.addons.find(a => Number(a.id) === Number(cb.dataset.id));
+        addonTotal += Number(addon?.price || 0) * Number(_pos.addonQuantities[cb.dataset.id] || 1);
+      });
     const unitPrice = _pos.basePrice + sizeAdj + addonTotal;
     const qtyInput = document.getElementById('pm-qty');
     const qty = Math.max(1, Math.min(posModalMaxQty() || 1, parseInt(qtyInput.value) || 1));
@@ -4040,9 +4639,9 @@ layoutHeader('Walk-in POS', '');
     if (splitButton && !splitButton.hidden) {
       splitButton.disabled = cannotAdd || !originalLine || qty >= Number(originalLine.qty) || qty > posModalMaxQty();
       splitButton.textContent = `Split ${qty} drink${qty === 1 ? '' : 's'} into separate line`;
-      splitButton.title = originalLine && qty >= Number(originalLine.qty)
-        ? 'Set a quantity smaller than the existing line to split off part of it.'
-        : '';
+      splitButton.title = originalLine && qty >= Number(originalLine.qty) ?
+        'Set a quantity smaller than the existing line to split off part of it.' :
+        '';
     }
   }
 
@@ -4110,7 +4709,9 @@ layoutHeader('Walk-in POS', '');
       sugar,
       sweetness_percent: sweetnessPercent,
       addonIds: chosenAddonIds,
-      addonQuantities: {..._pos.addonQuantities},
+      addonQuantities: {
+        ..._pos.addonQuantities
+      },
       addonDetails,
       lineBaseKey: key,
       stockMax: _pos.stockEstimate?.tracked ? Number(_pos.stockEstimate.max_quantity) : null,

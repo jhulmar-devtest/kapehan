@@ -131,7 +131,10 @@ if (isset($_GET['get_order_items'])) {
     foreach ($availableAddons as $availableAddon) {
       $saved = null;
       foreach ($savedAddons ?? [] as $savedAddon) {
-        if ((int) ($savedAddon['addon_id'] ?? 0) === (int) $availableAddon['id'] || (($savedAddon['addon_id'] ?? null) === null && $savedAddon['addon_name_snapshot'] === $availableAddon['name'])) { $saved = $savedAddon; break; }
+        if ((int) ($savedAddon['addon_id'] ?? 0) === (int) $availableAddon['id'] || (($savedAddon['addon_id'] ?? null) === null && $savedAddon['addon_name_snapshot'] === $availableAddon['name'])) {
+          $saved = $savedAddon;
+          break;
+        }
       }
       if ($saved || in_array($availableAddon['name'], $requestedAddonNames, true)) {
         $addonQuantity = max(1, min(20, (int) ($saved['quantity_per_product'] ?? 1)));
@@ -218,7 +221,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_feedback'])) {
         if (isset($ratedProducts[$pid])) continue;
         $ratedProducts[$pid] = true;
         $pstmt->execute([
-          $feedbackId, $orderId, $pid,
+          $feedbackId,
+          $orderId,
+          $pid,
           $isStudent ? $userId : null,
           $isStudent ? null : $userId,
           $prating,
@@ -372,8 +377,10 @@ $orders = $stmt->fetchAll();
 // who really paid sees it here.
 $reconcileBudget = 3;
 foreach ($orders as &$orderRow) {
-  if ($reconcileBudget > 0 && ($orderRow['gateway'] ?? '') === 'paymongo'
-      && $orderRow['payment_status'] === PAY_STATUS_PENDING && $orderRow['status'] === STATUS_PENDING) {
+  if (
+    $reconcileBudget > 0 && ($orderRow['gateway'] ?? '') === 'paymongo'
+    && $orderRow['payment_status'] === PAY_STATUS_PENDING && $orderRow['status'] === STATUS_PENDING
+  ) {
     $reconcileBudget--;
     if (paymongoReconcileThrottled($db, (int) $orderRow['id'], 15) === 'paid') {
       $orderRow['payment_status'] = PAY_STATUS_PAID;
@@ -665,7 +672,7 @@ function renderOrderTimeline(string $status): string
       position: relative;
     }
 
-    .cancel-input-wrap > i {
+    .cancel-input-wrap>i {
       position: absolute;
       top: 50%;
       left: 12px;
@@ -711,7 +718,7 @@ function renderOrderTimeline(string $status): string
       font-weight: 800;
     }
 
-    .cancel-refund-fields > p {
+    .cancel-refund-fields>p {
       margin: -5px 0 2px;
       color: var(--text-muted);
       font-size: 12px;
@@ -1326,11 +1333,11 @@ function renderOrderTimeline(string $status): string
       const needsRefundDetails = orderRow?.dataset.manualGcashRefund === '1';
       const isPayMongo = orderRow?.dataset.paymentGateway === 'paymongo';
       refundFields.hidden = !needsRefundDetails;
-      document.getElementById('cancelRequestCopy').textContent = needsRefundDetails
-        ? 'The cashier will review your request before preparation. If a refund is due for this manual GCash payment, the shop will use the details below. Refunds are not automatic.'
-        : isPayMongo
-          ? 'The cashier will review your request before preparation. Any eligible refund will be handled through PayMongo; no GCash destination details are needed here.'
-          : 'The cashier will review your request before preparation. If a refund is due, the shop will contact you about the next steps.';
+      document.getElementById('cancelRequestCopy').textContent = needsRefundDetails ?
+        'The cashier will review your request before preparation. If a refund is due for this manual GCash payment, the shop will use the details below. Refunds are not automatic.' :
+        isPayMongo ?
+        'The cashier will review your request before preparation. Any eligible refund will be handled through PayMongo; no GCash destination details are needed here.' :
+        'The cashier will review your request before preparation. If a refund is due, the shop will contact you about the next steps.';
       document.getElementById('cancelRefundGcashName').required = needsRefundDetails;
       document.getElementById('cancelRefundGcashNumber').required = needsRefundDetails;
       document.getElementById('cancelRefundGcashName').value = '';
@@ -1461,7 +1468,9 @@ function renderOrderTimeline(string $status): string
     /* Per-item stars are optional — if this request fails the customer
        can still submit the overall rating. */
     function loadRateItems(orderId) {
-      fetch(`${APP_URL}/orders.php?get_rate_items=${orderId}`, { credentials: 'same-origin' })
+      fetch(`${APP_URL}/orders.php?get_rate_items=${orderId}`, {
+          credentials: 'same-origin'
+        })
         .then(r => r.json())
         .then(data => {
           // Ignore a late response if the modal has moved on to another order
@@ -1503,7 +1512,8 @@ function renderOrderTimeline(string $status): string
           });
           document.getElementById('rateItems').hidden = false;
         })
-        .catch(() => { /* item ratings are optional */ });
+        .catch(() => {
+          /* item ratings are optional */ });
     }
 
     document.getElementById('rateForm').addEventListener('submit', e => {
@@ -1640,14 +1650,22 @@ function renderOrderTimeline(string $status): string
         .catch(() => {}); // silent — this is a background refresh, not a user-initiated action
     }
     setInterval(pollOrderStatuses, 20000);
+
     function previewGcashReplacement(input) {
       const img = input.parentElement.querySelector('.payment-proof-preview');
       const file = input.files?.[0];
-      if (!file) { img.style.display = 'none'; return; }
-      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) {
-        input.value = ''; img.style.display = 'none'; showToast('warning', 'Choose a JPG, PNG, or WebP screenshot under 4 MB.'); return;
+      if (!file) {
+        img.style.display = 'none';
+        return;
       }
-      img.src = URL.createObjectURL(file); img.style.display = 'block';
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) {
+        input.value = '';
+        img.style.display = 'none';
+        showToast('warning', 'Choose a JPG, PNG, or WebP screenshot under 4 MB.');
+        return;
+      }
+      img.src = URL.createObjectURL(file);
+      img.style.display = 'block';
     }
   </script>
   <script src="<?= APP_URL ?>/../assets/js/cart-drawer.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/cart-drawer.js') ?>"></script>

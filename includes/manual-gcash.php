@@ -66,12 +66,14 @@ function manualGcashTesseractBinary(): ?string
   if (defined('TESSERACT_BINARY') && trim((string) TESSERACT_BINARY) !== '') $candidates[] = trim((string) TESSERACT_BINARY);
   $configured = getenv('TESSERACT_BINARY');
   if (is_string($configured) && trim($configured) !== '') $candidates[] = trim($configured);
-  foreach ([
-    getenv('ProgramFiles') . '\\Tesseract-OCR\\tesseract.exe',
-    getenv('ProgramFiles(x86)') . '\\Tesseract-OCR\\tesseract.exe',
-    getenv('USERPROFILE') . '\\AppData\\Local\\Programs\\Tesseract-OCR\\tesseract.exe',
-    'C:\\laragon\\data\\tesseract\\tesseract.exe',
-  ] as $path) if ($path && is_file($path)) $candidates[] = $path;
+  foreach (
+    [
+      getenv('ProgramFiles') . '\\Tesseract-OCR\\tesseract.exe',
+      getenv('ProgramFiles(x86)') . '\\Tesseract-OCR\\tesseract.exe',
+      getenv('USERPROFILE') . '\\AppData\\Local\\Programs\\Tesseract-OCR\\tesseract.exe',
+      'C:\\laragon\\data\\tesseract\\tesseract.exe',
+    ] as $path
+  ) if ($path && is_file($path)) $candidates[] = $path;
   $candidates[] = 'tesseract';
   foreach ($candidates as $binary) {
     if ($binary !== 'tesseract' && !is_file($binary)) continue;
@@ -80,8 +82,10 @@ function manualGcashTesseractBinary(): ?string
     $process = @proc_open([$binary, '--version'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, null, ['bypass_shell' => true]);
     if (!is_resource($process)) continue;
     fclose($pipes[0]);
-    $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]);
-    fclose($pipes[1]); fclose($pipes[2]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
     if (proc_close($process) === 0 && (str_contains((string)$out, 'tesseract') || str_contains((string)$err, 'tesseract'))) return $binary;
   }
   return null;

@@ -302,11 +302,46 @@ $ordersUrl = APP_URL . '/orders.php';
       margin-top: 4px;
     }
 
-    .loyalty-qr-card { display:flex; align-items:center; gap:16px; padding:14px; margin:0 0 20px; border:1px solid var(--border-color); border-radius:12px; background:var(--surface-raised); }
-    .loyalty-qr-code { display:grid; place-items:center; flex:0 0 148px; width:148px; height:148px; padding:8px; border-radius:9px; background:#fff; }
-    .loyalty-qr-copy strong { display:block; margin-bottom:4px; }
-    .loyalty-qr-copy p { margin:0; color:var(--text-muted); font-size:.82rem; line-height:1.5; }
-    @media(max-width:520px) { .loyalty-qr-card { align-items:flex-start; flex-direction:column; } }
+    .loyalty-qr-card {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 14px;
+      margin: 0 0 20px;
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      background: var(--surface-raised);
+    }
+
+    .loyalty-qr-code {
+      display: grid;
+      place-items: center;
+      flex: 0 0 148px;
+      width: 148px;
+      height: 148px;
+      padding: 8px;
+      border-radius: 9px;
+      background: #fff;
+    }
+
+    .loyalty-qr-copy strong {
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .loyalty-qr-copy p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: .82rem;
+      line-height: 1.5;
+    }
+
+    @media(max-width:520px) {
+      .loyalty-qr-card {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+    }
 
     .loyalty-history {
       width: 100%;
@@ -593,7 +628,9 @@ $ordersUrl = APP_URL . '/orders.php';
           <?php if ($loyaltyQrPayload !== ''): ?>
             <div class="loyalty-qr-card">
               <div class="loyalty-qr-code" id="loyalty-account-qr" role="img" aria-label="Your loyalty account QR code"></div>
-              <div class="loyalty-qr-copy"><strong><i class="fa-solid fa-qrcode" aria-hidden="true"></i> Walk-in loyalty QR</strong><p>Show this code to the cashier to find your loyalty account for a walk-in order. The cashier can check your points balance and apply an eligible reward.</p></div>
+              <div class="loyalty-qr-copy"><strong><i class="fa-solid fa-qrcode" aria-hidden="true"></i> Walk-in loyalty QR</strong>
+                <p>Show this code to the cashier to find your loyalty account for a walk-in order. The cashier can check your points balance and apply an eligible reward.</p>
+              </div>
             </div>
           <?php endif; ?>
           <div style="font-weight:800;margin-bottom:8px">Points activity</div>
@@ -668,10 +705,12 @@ $ordersUrl = APP_URL . '/orders.php';
     const APP_URL = '<?= APP_URL ?>';
     const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;
     <?php if ($loyaltyQrPayload !== ''): ?>
-    if (typeof QRCode === 'function') new QRCode(document.getElementById('loyalty-account-qr'), {
-      text: <?= json_encode($loyaltyQrPayload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-      width: 132, height: 132, correctLevel: QRCode.CorrectLevel.M
-    });
+      if (typeof QRCode === 'function') new QRCode(document.getElementById('loyalty-account-qr'), {
+        text: <?= json_encode($loyaltyQrPayload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
+        width: 132,
+        height: 132,
+        correctLevel: QRCode.CorrectLevel.M
+      });
     <?php endif; ?>
 
     /* ── Profile inline-edit ── */

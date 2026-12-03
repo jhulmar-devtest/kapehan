@@ -2,7 +2,10 @@
 require_once __DIR__ . '/../config/init.php';
 require_once __DIR__ . '/../includes/manual-gcash.php';
 requireRole(ROLE_STUDENT, ROLE_FACULTY);
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit; }
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+  http_response_code(405);
+  exit;
+}
 verifyCsrf();
 $db = Database::getInstance();
 $role = currentRole();

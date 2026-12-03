@@ -5,9 +5,8 @@
 // THE HOMEPAGE. Works for guests, students, and faculty alike:
 //   - Guest: can browse everything, but tapping a product or the
 //     cart opens the sign-in/register modal instead of adding to cart.
-//   - Student/Faculty: full ordering — add to cart, open the cart
-//     sidebar, pick a pickup date/time, and check out — all without
-//     ever leaving this page.
+//   - Student/Faculty: customize items here, then review the cart and
+//     complete checkout on the dedicated checkout page.
 //
 // Replaces: landing.php, the old guest-only menu.php, student/menu.php,
 // student/cart.php, faculty/menu.php, faculty/cart.php, and the
@@ -1259,6 +1258,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     }
 
     @media (hover: none) {
+
       .menu-card:hover,
       .spotlight-card:hover,
       .cart-btn:hover {
@@ -2206,7 +2206,7 @@ $asapQuantityLimit = asapOrderQuantityLimit();
 
   <div class="overlay-scrim" id="scrim" onclick="closeCart()"></div>
 
-  <!-- ══════════════ CART SIDEBAR (item 7 & 8) ══════════════ -->
+  <!-- Cart slider for reviewing and editing items before checkout. -->
   <aside class="cart-sidebar" id="cartSidebar">
     <div class="cart-sidebar-header">
       <strong>Your Order</strong>
@@ -2222,44 +2222,13 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     <?php else: ?>
       <div class="cart-sidebar-body" id="cartBody"><!-- rendered by JS --></div>
       <div class="cart-sidebar-footer" id="cartFooter">
-        <div class="field-label">Pickup Time</div>
-        <select class="field-select" id="pickupTime">
-          <option value="">Loading available times...</option>
-        </select>
-        <p id="pickupSlotMessage" class="cart-hint" role="status" style="font-size:12px;color:var(--text-muted);margin:6px 0 0"></p>
-        <input class="field-input" id="cartNotes" placeholder="Notes (optional)" style="margin-top:10px">
-        <?php if ($role === ROLE_FACULTY): ?>
-          <label class="field-label" for="deliveryLocation" style="display:block;margin-top:10px">Delivery location <span aria-hidden="true">*</span></label>
-          <input class="field-input" id="deliveryLocation" maxlength="255" placeholder="Building, office, or room" required>
-        <?php endif; ?>
-
-        <div class="loyalty-cart" id="loyaltyCart">
-          <div class="loyalty-cart-head">
-            <i class="fa-solid fa-star" aria-hidden="true"></i>
-            <strong>Your points</strong>
-            <span class="loyalty-cart-balance" id="loyaltyCartBalance"><?= number_format($loyaltyBalance) ?> pts</span>
-          </div>
-          <div class="loyalty-reward-list" id="loyaltyRewardList"></div>
-          <p class="cart-hint" id="loyaltyCartHint"><?= $loyaltyReady ? 'Use points for a general order discount or choose a reward drink.' : 'Points will be available after the loyalty database migration is applied.' ?></p>
-          <!-- State holders for the cart script; the reward buttons above drive them. -->
-          <input type="checkbox" id="redeemLoyaltyCheckbox" hidden tabindex="-1" aria-hidden="true">
-          <input type="checkbox" id="redeemLoyaltyGeneralCheckbox" hidden tabindex="-1" aria-hidden="true">
-          <select id="loyaltyRewardProduct" hidden tabindex="-1" aria-hidden="true">
-            <option value=""></option>
-          </select>
-        </div>
-        <div class="cart-total-row loyalty-subtotal-row" id="cartSubtotalRow" style="margin-top:12px">
+        <div class="cart-total-row" id="cartSubtotalRow">
           <span>Subtotal</span><span id="cartSubtotal">₱0.00</span>
         </div>
-        <div class="cart-total-row loyalty-discount-row" id="cartLoyaltyDiscountRow" hidden>
-          <span>Loyalty discount</span><span id="cartLoyaltyDiscount">−₱0.00</span>
-        </div>
-
-        <div class="cart-total-row" style="margin-top:16px">
+        <div class="cart-total-row" style="margin-top:8px">
           <span>Total</span><span id="cartTotal">₱0.00</span>
         </div>
-        <button class="btn btn-primary" id="proceedPaymentButton" style="width:100%" onclick="proceedToPayment()" disabled>Proceed to payment</button>
-        <p style="font-size:11.5px;color:var(--text-muted);margin-top:8px;text-align:center">Store hours: <?= e($storeOpen) ?> - <?= e($storeClose) ?></p>
+        <button class="btn btn-primary" style="width:100%;margin-top:12px" onclick="window.location.assign(APP_URL + '/checkout.php')">Continue to checkout</button>
       </div>
     <?php endif; ?>
   </aside>
@@ -2924,7 +2893,16 @@ $asapQuantityLimit = asapOrderQuantityLimit();
         return;
       }
       closeCustomModal();
-      openCart();
+      if (existingItem) {
+        showToast('success', 'Your item was updated.');
+        if (new URLSearchParams(window.location.search).get('return_to') === 'checkout') {
+          window.location.assign(APP_URL + '/checkout.php');
+        } else {
+          openCart();
+        }
+      } else {
+        showToast('success', 'Added to your order. Keep browsing or open your cart to check out.');
+      }
     }
 
     window.editCartItem = function(lineId) {
@@ -2947,10 +2925,11 @@ $asapQuantityLimit = asapOrderQuantityLimit();
       );
     };
 
-    /* ── Cart sidebar / checkout / toasts now live in assets/js/cart-drawer.js
-       (shared with orders.php / account.php). This page's only special
-       case is that browsing is allowed while signed out, so intercept
-       openCart() via the shared hook and prompt sign-in instead. ── */
+    const editLineId = new URLSearchParams(window.location.search).get('edit_line');
+    if (editLineId) window.editCartItem(editLineId);
+
+    /* ── Cart behavior lives in assets/js/cart-drawer.js. Guests can browse,
+       but must sign in before opening the cart slider. ── */
     window.beforeOpenCart = function() {
       if (!IS_LOGGED_IN) {
         openAuthModal('login');

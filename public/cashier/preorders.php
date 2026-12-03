@@ -608,13 +608,59 @@ layoutHeader('Pre-orders', '');
     line-height: 1.6;
   }
 
-  .order-item-line + .order-item-line { margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color); }
-  .order-item-name { color:var(--text-color); font-weight:800; line-height:1.4; }
-  .order-item-options { margin-left:14px; color:var(--text-muted); font-size:.72rem; line-height:1.4; }
-  .order-item-sweetness-measure { display:inline-flex; align-items:flex-start; gap:6px; margin:5px 0 0 14px; padding:5px 9px; max-width:calc(100% - 14px); color:var(--primary-color); background:var(--primary-subtle); border:1px solid color-mix(in srgb, var(--primary-color) 18%, transparent); border-radius:8px; font-size:.75rem; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
-  .order-item-sweetness-measure i { margin-top:2px; flex:0 0 auto; }
-  .order-item-addons { display:grid; gap:2px; margin:3px 0 0 14px; }
-  .order-item-addon { color:var(--primary-color); font-size:.72rem; font-weight:700; line-height:1.4; }
+  .order-item-line+.order-item-line {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .order-item-name {
+    color: var(--text-color);
+    font-weight: 800;
+    line-height: 1.4;
+  }
+
+  .order-item-options {
+    margin-left: 14px;
+    color: var(--text-muted);
+    font-size: .72rem;
+    line-height: 1.4;
+  }
+
+  .order-item-sweetness-measure {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 5px 0 0 14px;
+    padding: 5px 9px;
+    max-width: calc(100% - 14px);
+    color: var(--primary-color);
+    background: var(--primary-subtle);
+    border: 1px solid color-mix(in srgb, var(--primary-color) 18%, transparent);
+    border-radius: 8px;
+    font-size: .75rem;
+    font-weight: 700;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .order-item-sweetness-measure i {
+    margin-top: 2px;
+    flex: 0 0 auto;
+  }
+
+  .order-item-addons {
+    display: grid;
+    gap: 2px;
+    margin: 3px 0 0 14px;
+  }
+
+  .order-item-addon {
+    color: var(--primary-color);
+    font-size: .72rem;
+    font-weight: 700;
+    line-height: 1.4;
+  }
 
   /* Payment verification box — the KEY section */
   .payment-verify {
@@ -684,9 +730,20 @@ layoutHeader('Pre-orders', '');
     border-top: 1px solid var(--border-color);
   }
 
-  .payment-proof-copy { min-width: 0; }
-  .payment-proof-copy .ref-label { margin-bottom: 4px; }
-  .payment-proof-help { color: var(--text-muted); font-size: .72rem; line-height: 1.4; }
+  .payment-proof-copy {
+    min-width: 0;
+  }
+
+  .payment-proof-copy .ref-label {
+    margin-bottom: 4px;
+  }
+
+  .payment-proof-help {
+    color: var(--text-muted);
+    font-size: .72rem;
+    line-height: 1.4;
+  }
+
   .proof-review-form {
     grid-column: 1 / -1;
     display: grid;
@@ -695,16 +752,42 @@ layoutHeader('Pre-orders', '');
     gap: 8px;
     width: 100%;
   }
-  .proof-review-form label { grid-column: 1 / -1; }
-  .proof-review-form .form-control { min-width: 0; }
-  .proof-returned { grid-column: 1 / -1; margin: 0; }
+
+  .proof-review-form label {
+    grid-column: 1 / -1;
+  }
+
+  .proof-review-form .form-control {
+    min-width: 0;
+  }
+
+  .proof-returned {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
 
   @media (max-width: 540px) {
-    .payment-verify-body { grid-template-columns: minmax(0, 1fr); }
-    .payment-proof-panel { grid-template-columns: minmax(0, 1fr); }
-    .proof-review-form { grid-template-columns: minmax(0, 1fr); }
-    .proof-review-form label { grid-column: auto; }
-    .proof-review-form button, .payment-proof-panel > .btn { width: 100%; justify-content: center; }
+    .payment-verify-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .payment-proof-panel {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .proof-review-form {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .proof-review-form label {
+      grid-column: auto;
+    }
+
+    .proof-review-form button,
+    .payment-proof-panel>.btn {
+      width: 100%;
+      justify-content: center;
+    }
   }
 
   .ref-label {
@@ -1339,15 +1422,17 @@ layoutHeader('Pre-orders', '');
                 <div><strong>Verify payment first:</strong> Check this reference number and exact amount in the shop's <?= $pay['label'] ?> transaction history, then mark it verified before preparation.</div>
               </div>
               <?php if (time() - strtotime((string) $o['created_at']) >= MANUAL_GCASH_REVIEW_MINUTES * 60): ?>
-                <div class="verify-notice" style="margin-top:8px;background:#fff4e5;color:#7a3e00;border-color:#f0c36d"><i class="fa-solid fa-clock"></i><div><strong>Needs review:</strong> This order has been pending more than <?= (int) MANUAL_GCASH_REVIEW_MINUTES ?> minutes. Check the account before cancelling; the system will not assume whether the money arrived.</div></div>
+                <div class="verify-notice" style="margin-top:8px;background:#fff4e5;color:#7a3e00;border-color:#f0c36d"><i class="fa-solid fa-clock"></i>
+                  <div><strong>Needs review:</strong> This order has been pending more than <?= (int) MANUAL_GCASH_REVIEW_MINUTES ?> minutes. Check the account before cancelling; the system will not assume whether the money arrived.</div>
+                </div>
               <?php endif; ?>
             <?php endif; ?>
           <?php endif; ?>
 
-            <?php if (($o['cancellation_request_status'] ?? '') === 'pending' && !empty($o['inventory_accepted'])): ?>
-                <button type="button" class="btn btn-warning btn-sm flex-1" disabled><i class="fa-solid fa-lock"></i> Stock deducted — cancellation unavailable</button>
-                <button class="btn btn-ghost btn-sm" name="decision" value="reject" type="submit">Decline request</button>
-              <?php elseif (($o['cancellation_request_status'] ?? '') === 'pending'): ?>
+          <?php if (($o['cancellation_request_status'] ?? '') === 'pending' && !empty($o['inventory_accepted'])): ?>
+            <button type="button" class="btn btn-warning btn-sm flex-1" disabled><i class="fa-solid fa-lock"></i> Stock deducted — cancellation unavailable</button>
+            <button class="btn btn-ghost btn-sm" name="decision" value="reject" type="submit">Decline request</button>
+          <?php elseif (($o['cancellation_request_status'] ?? '') === 'pending'): ?>
             <div class="cancellation-request-panel" role="note" aria-label="Customer cancellation request">
               <div class="cancellation-request-heading"><i class="fa-solid fa-circle-exclamation"></i><span>Customer requested cancellation</span></div>
               <div class="cancellation-reason-label">Reason from customer</div>
@@ -1356,7 +1441,8 @@ layoutHeader('Pre-orders', '');
             </div>
           <?php elseif (($o['cancellation_request_status'] ?? '') === 'refund_required'): ?>
             <div class="verify-notice" style="background:#fff4e5;color:#7a3e00;border-color:#f0c36d">
-              <i class="fa-solid fa-rotate-left"></i><div><strong>Refund review required:</strong> This order is blocked from preparation until an admin records the completed refund.</div>
+              <i class="fa-solid fa-rotate-left"></i>
+              <div><strong>Refund review required:</strong> This order is blocked from preparation until an admin records the completed refund.</div>
             </div>
           <?php endif; ?>
 
@@ -1559,19 +1645,34 @@ layoutHeader('Pre-orders', '');
   async function handleAcceptOrder(orderId, orderNumber, paymentMethod, autoPaid = false) {
     const lockRes = await lockOrder(orderId);
     if (!lockRes.success) {
-      if (lockRes.error === 'order_locked') showLockedOrderModal({ locked_by_name: lockRes.locked_by_name, order_number: orderNumber });
-      else alertModal(lockRes.message || 'Could not lock order', { title: 'Error', icon: 'fa-circle-xmark', iconColor: 'danger' });
+      if (lockRes.error === 'order_locked') showLockedOrderModal({
+        locked_by_name: lockRes.locked_by_name,
+        order_number: orderNumber
+      });
+      else alertModal(lockRes.message || 'Could not lock order', {
+        title: 'Error',
+        icon: 'fa-circle-xmark',
+        iconColor: 'danger'
+      });
       return;
     }
     const confirmed = autoPaid ? true : await confirmModal(
-      `Confirm that you verified the <strong>${paymentMethod}</strong> payment for order <strong>${orderNumber}</strong>. Stock will be deducted when you accept it.`,
-      { title: 'Accept Order', icon: 'fa-circle-check', iconColor: 'warning', confirmText: 'Accept & Deduct Stock' }
+      `Confirm that you verified the <strong>${paymentMethod}</strong> payment for order <strong>${orderNumber}</strong>. Stock will be deducted when you accept it.`, {
+        title: 'Accept Order',
+        icon: 'fa-circle-check',
+        iconColor: 'warning',
+        confirmText: 'Accept & Deduct Stock'
+      }
     );
     if (confirmed) {
       const form = document.querySelector(`#order-form-${orderId}`);
       const input = document.createElement('input');
-      input.type = 'hidden'; input.name = 'accept_order'; input.value = '1'; form.appendChild(input);
-      isSubmitting = true; form.submit();
+      input.type = 'hidden';
+      input.name = 'accept_order';
+      input.value = '1';
+      form.appendChild(input);
+      isSubmitting = true;
+      form.submit();
     } else {
       unlockOrder(orderId);
     }
@@ -1862,9 +1963,9 @@ layoutHeader('Pre-orders', '');
 
   async function handleCancelOrder(orderId, orderNumber, paymentAlreadyVerified = false) {
     const confirmed = await confirmModal(
-      paymentAlreadyVerified
-        ? `Cancel order <strong>${orderNumber}</strong>? The payment is recorded as received, so this will send it to the admin refund queue. A refund is not automatic.`
-        : `Cancel order <strong>${orderNumber}</strong>? First confirm that no payment was received. If money arrived, choose the payment received option and route it for admin refund review.`, {
+      paymentAlreadyVerified ?
+      `Cancel order <strong>${orderNumber}</strong>? The payment is recorded as received, so this will send it to the admin refund queue. A refund is not automatic.` :
+      `Cancel order <strong>${orderNumber}</strong>? First confirm that no payment was received. If money arrived, choose the payment received option and route it for admin refund review.`, {
         title: 'Cancel Order',
         icon: 'fa-triangle-exclamation',
         iconColor: 'danger',

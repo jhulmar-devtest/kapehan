@@ -210,7 +210,7 @@ try {
   exit;
 }
 
-  $proofFileKey = null;
+$proofFileKey = null;
 $proofOcrAvailable = false;
 $proofExtractedReference = null;
 if (!$viaGateway && $proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {

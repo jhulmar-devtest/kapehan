@@ -820,7 +820,16 @@ function proceedToPayment() {
   configurePaymentModal(
     free ? "free" : window.PAYMONGO_ENABLED ? "gateway" : "manual",
   );
-  document.getElementById("paymentModal").hidden = false;
+  const paymentStep = document.getElementById("paymentModal");
+  paymentStep.hidden = false;
+  if (window.CHECKOUT_PAGE) {
+    document.body.classList.add("checkout-payment-active");
+    document.getElementById("checkoutProgressOrder")?.classList.remove("is-active");
+    document.getElementById("checkoutProgressOrder")?.removeAttribute("aria-current");
+    document.getElementById("checkoutProgressPayment")?.classList.add("is-active");
+    document.getElementById("checkoutProgressPayment")?.setAttribute("aria-current", "step");
+    paymentStep.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 function cartTotalAfterPoints(cart = getCart()) {
@@ -888,7 +897,16 @@ function configurePaymentModal(mode) {
 }
 
 function closePaymentModal() {
-  document.getElementById("paymentModal").hidden = true;
+  const paymentStep = document.getElementById("paymentModal");
+  paymentStep.hidden = true;
+  if (window.CHECKOUT_PAGE) {
+    document.body.classList.remove("checkout-payment-active");
+    document.getElementById("checkoutProgressPayment")?.classList.remove("is-active");
+    document.getElementById("checkoutProgressPayment")?.removeAttribute("aria-current");
+    document.getElementById("checkoutProgressOrder")?.classList.add("is-active");
+    document.getElementById("checkoutProgressOrder")?.setAttribute("aria-current", "step");
+    document.getElementById("proceedPaymentButton")?.focus({ preventScroll: true });
+  }
 }
 
 function submitOrder() {
@@ -1053,9 +1071,9 @@ document.addEventListener("DOMContentLoaded", () => {
         : "Upload the full successful-payment screen. The system reads the reference number automatically; the cashier still verifies the payment.";
     });
   }
-  organizeCartFooter();
+  if (!window.CHECKOUT_PAGE) organizeCartFooter();
   const sidebar = document.getElementById("cartSidebar");
-  if (sidebar) {
+  if (sidebar && !window.CHECKOUT_PAGE) {
     sidebar.setAttribute("role", "dialog");
     sidebar.setAttribute("aria-modal", "true");
     sidebar.setAttribute("aria-label", "Your order");
@@ -1126,11 +1144,15 @@ document.addEventListener("DOMContentLoaded", () => {
   // Refresh while the drawer is open so times that pass or fill up drop out.
   // An explicitly chosen time stays put as long as it is still available.
   window.setInterval(() => {
-    if (document.getElementById("cartSidebar")?.classList.contains("open")) {
+    if (
+      window.CHECKOUT_PAGE ||
+      document.getElementById("cartSidebar")?.classList.contains("open")
+    ) {
       loadPickupSlots();
     }
   }, 30000);
   renderCartBadge();
+  if (window.CHECKOUT_PAGE) renderCartSidebar();
 });
 
 document.addEventListener("keydown", (e) => {

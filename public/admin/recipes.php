@@ -78,13 +78,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_recipe'])) {
     $rawRecipeUnit = $_POST['recipe_units'][$itemId] ?? '';
     $recipeUnit = is_scalar($rawRecipeUnit) ? sanitizeString((string) $rawRecipeUnit, 20) : '';
     $itemConfig = null;
-    foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === $itemId) { $itemConfig = $candidate; break; }
+    foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === $itemId) {
+      $itemConfig = $candidate;
+      break;
+    }
     if (!$itemConfig || !in_array($recipeUnit, inventoryCompatibleRecipeUnits($itemConfig), true)) {
       $invalidQuantity = true;
       break;
     }
-    try { inventoryQuantityInStockUnit($db, $itemId, $amount, $recipeUnit); }
-    catch (RuntimeException $e) { $invalidQuantity = true; break; }
+    try {
+      inventoryQuantityInStockUnit($db, $itemId, $amount, $recipeUnit);
+    } catch (RuntimeException $e) {
+      $invalidQuantity = true;
+      break;
+    }
     $recipeRows[] = [$itemId, $amount, $recipeUnit];
   }
 
@@ -112,28 +119,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_recipe'])) {
   if (!empty($selectedProduct['has_sugar'])) {
     if ($hasSweetnessInput && !$enabledPercents) $sweetnessError = true;
     foreach ($hasSweetnessInput ? $submittedSweeteners : [] as $row) {
-      if (!is_array($row)) { $sweetnessError = true; break; }
+      if (!is_array($row)) {
+        $sweetnessError = true;
+        break;
+      }
       $itemId = (int) ($row['item_id'] ?? 0);
       if ($itemId < 1) continue; // blank UI row
       $item = null;
-      foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === $itemId) { $item = $candidate; break; }
+      foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === $itemId) {
+        $item = $candidate;
+        break;
+      }
       $unit = isset($row['unit']) && is_scalar($row['unit']) ? sanitizeString((string) $row['unit'], 20) : '';
-      if (!$item || isset($seenSweetenerIds[$itemId]) || !in_array($unit, inventoryCompatibleRecipeUnits($item), true)) { $sweetnessError = true; break; }
+      if (!$item || isset($seenSweetenerIds[$itemId]) || !in_array($unit, inventoryCompatibleRecipeUnits($item), true)) {
+        $sweetnessError = true;
+        break;
+      }
       $seenSweetenerIds[$itemId] = true;
       $dispenseLabel = isset($row['dispense_label']) && is_scalar($row['dispense_label']) ? trim(sanitizeString((string) $row['dispense_label'], 30)) : '';
       $rawDispenseQuantity = isset($row['quantity_per_dispense']) && is_scalar($row['quantity_per_dispense']) ? trim((string) $row['quantity_per_dispense']) : '';
       $dispenseQuantity = null;
       if ($dispenseLabel !== '' || $rawDispenseQuantity !== '') {
-        if ($dispenseLabel === '' || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,29}$/u', $dispenseLabel)
+        if (
+          $dispenseLabel === '' || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,29}$/u', $dispenseLabel)
           || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $rawDispenseQuantity)
-          || (float) $rawDispenseQuantity <= 0 || (float) $rawDispenseQuantity > 999999999) {
+          || (float) $rawDispenseQuantity <= 0 || (float) $rawDispenseQuantity > 999999999
+        ) {
           $sweetnessError = true;
           break;
         }
         $dispenseQuantity = round((float) $rawDispenseQuantity, 3);
       }
       $amounts = $row['amounts'] ?? [];
-      if (!is_array($amounts)) { $sweetnessError = true; break; }
+      if (!is_array($amounts)) {
+        $sweetnessError = true;
+        break;
+      }
       $cleanAmounts = [];
       foreach ($sweetnessDefinitions as $percent => $_definition) {
         $raw = $amounts[(string) $percent] ?? '';
@@ -141,10 +162,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_recipe'])) {
         // Disabled levels may be left blank; persist them as zero so an
         // admin only has to enter quantities for levels customers can select.
         if ($raw === '' && !in_array($percent, $enabledPercents, true)) $raw = '0';
-        if ($raw === '' || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $raw) || (float) $raw < 0 || (float) $raw > 999999999) { $sweetnessError = true; break 2; }
+        if ($raw === '' || !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/', $raw) || (float) $raw < 0 || (float) $raw > 999999999) {
+          $sweetnessError = true;
+          break 2;
+        }
         $cleanAmounts[$percent] = round((float) $raw, 3);
-        try { inventoryQuantityInStockUnit($db, $itemId, $cleanAmounts[$percent], $unit); }
-        catch (RuntimeException $e) { $sweetnessError = true; break 2; }
+        try {
+          inventoryQuantityInStockUnit($db, $itemId, $cleanAmounts[$percent], $unit);
+        } catch (RuntimeException $e) {
+          $sweetnessError = true;
+          break 2;
+        }
       }
       $sweetenerRows[] = ['item_id' => $itemId, 'unit' => $unit, 'dispense_label' => $dispenseLabel ?: null, 'quantity_per_dispense' => $dispenseQuantity, 'amounts' => $cleanAmounts];
     }
@@ -243,93 +271,489 @@ if (!$sweetenerState) $sweetenerState[0] = ['item_id' => 0, 'unit' => '', 'amoun
 layoutHeader('Recipes');
 ?>
 <style>
-  .recipe-help { display:flex; align-items:flex-start; gap:11px; margin-bottom:16px; padding:13px 16px; border:1px solid var(--border-color); border-left:3px solid var(--primary-color); border-radius:var(--radius-md); background:var(--surface-raised); color:var(--text-secondary); font-size:.8rem; line-height:1.55; }
-  .recipe-help > i { flex:0 0 auto; margin-top:2px; color:var(--primary-color); }
-  .recipe-hero { position:relative; z-index:2; margin-bottom:18px; border:1px solid var(--border-color); border-radius:var(--radius-lg); overflow:visible; background:var(--surface-color); box-shadow:var(--shadow-xs); }
-  .recipe-hero-top { display:flex; align-items:center; gap:12px; padding:16px 20px 13px; }
-  .recipe-hero-icon { display:grid; place-items:center; flex:0 0 36px; width:36px; height:36px; border-radius:11px; background:var(--primary-subtle); color:var(--primary-color); font-size:15px; }
-  .recipe-hero h2 { margin:0; font-size:1rem; }
-  .recipe-hero p { margin:4px 0 0; color:var(--text-muted); font-size:.78rem; }
+  .recipe-help {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    margin-bottom: 16px;
+    padding: 13px 16px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--primary-color);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    font-size: .8rem;
+    line-height: 1.55;
+  }
+
+  .recipe-help>i {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--primary-color);
+  }
+
+  .recipe-hero {
+    position: relative;
+    z-index: 2;
+    margin-bottom: 18px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    overflow: visible;
+    background: var(--surface-color);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .recipe-hero-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 20px 13px;
+  }
+
+  .recipe-hero-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+    font-size: 15px;
+  }
+
+  .recipe-hero h2 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .recipe-hero p {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+    font-size: .78rem;
+  }
 
   .recipe-selectors {
     display: grid;
-    grid-template-columns: minmax(280px,1.2fr) minmax(200px,.8fr);
+    grid-template-columns: minmax(280px, 1.2fr) minmax(200px, .8fr);
     gap: 16px;
     align-items: start;
     padding: 0 20px 18px;
   }
-  .recipe-selectors:not(.has-size-selector) { grid-template-columns:minmax(280px,.7fr); }
-  .recipe-product-search { min-width:0; position:relative; }
-  .recipe-product-search:focus-within { z-index:25; }
-  .recipe-product-search .form-hint { display:block; margin-top:6px; }
-  .recipe-product-search .form-control:focus { border-color:var(--primary-color); box-shadow:0 0 0 3px color-mix(in srgb,var(--primary-color) 14%,transparent); }
-  .recipe-product-results { position:absolute; z-index:20; top:calc(100% - 18px); left:0; right:0; max-height:300px; overflow-y:auto; padding:5px; border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--surface-color); box-shadow:var(--shadow-md); }
-  .recipe-product-results[hidden] { display:none; }
-  .recipe-product-result { display:flex; align-items:flex-start; flex-direction:column; width:100%; gap:2px; padding:9px 10px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-primary); text-align:left; cursor:pointer; }
-  .recipe-product-result:hover,.recipe-product-result:focus-visible,.recipe-product-result[aria-selected="true"] { outline:none; background:var(--surface-raised); }
-  .recipe-product-result strong { font-size:.82rem; font-weight:600; }
-  .recipe-product-result small { color:var(--text-muted); font-size:.72rem; }
-  .recipe-product-no-results { padding:10px; color:var(--text-muted); font-size:.78rem; }
 
-  .recipe-editor-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; width:100%; }
-  .recipe-editor-name { display:flex; align-items:center; gap:9px; min-width:0; }
-  .recipe-editor-name i { color:var(--primary-color); }
-  .recipe-count { display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; padding:6px 10px; border-radius:999px; background:var(--primary-subtle); color:var(--primary-color); font-size:11px; font-weight:700; }
-  .recipe-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
-  .recipe-search { max-width:300px; position:relative; flex:1; }
-  .recipe-search i { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted); pointer-events:none; }
-  .recipe-search input { padding-left:35px; }
-  .recipe-table-wrap { border:1px solid var(--border-color); border-radius:var(--radius-md); }
-  .recipe-table-wrap .data-table { margin:0; }
-  .recipe-table-wrap .data-table th { white-space:nowrap; }
-  .recipe-table-wrap .data-table tr[hidden] { display:none !important; }
-  .recipe-stock-value { font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .recipe-unit { color:var(--text-muted); font-size:11px; }
-  .recipe-qty { font-variant-numeric:tabular-nums; }
-  .recipe-quantity-input-wrap { position:relative; min-width:120px; }
-  .recipe-quantity-input-wrap .recipe-qty { width:100%; }
-  .recipe-inherited-amount { position:absolute; left:12px; right:28px; top:50%; overflow:hidden; color:var(--text-secondary); font-size:.76rem; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; transform:translateY(-50%); pointer-events:none; }
-  .recipe-inherited-amount[hidden] { display:none; }
-  .recipe-row-count { color:var(--text-muted); font-size:.76rem; white-space:nowrap; }
-  .recipe-empty-filter { display:none; padding:20px; text-align:center; color:var(--text-muted); }
-  .recipe-editor-note { display:flex; align-items:flex-start; gap:9px; margin-bottom:16px; padding:11px 13px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-raised); color:var(--text-secondary); font-size:.78rem; line-height:1.5; }
-  .recipe-editor-note i { margin-top:2px; color:var(--primary-color); }
-  .recipe-save-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-color); }
-  .recipe-amount-controls { display:grid; grid-template-columns:minmax(120px,1fr) minmax(82px,.65fr); gap:8px; max-width:340px; }
-  .recipe-amount-controls > .form-control { min-width:0; }
+  .recipe-selectors:not(.has-size-selector) {
+    grid-template-columns: minmax(280px, .7fr);
+  }
 
-  .sweetness-editor { display:block; margin:0 0 18px; padding:16px; }
-  .sweetness-editor-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; }
-  .sweetness-editor-heading strong { color:var(--text-primary); font-size:.92rem; }
-  .sweetness-editor-help { margin-top:5px; color:var(--text-secondary); }
-  .sweetness-inherit-note { margin-top:12px; padding:9px 11px; border-radius:var(--radius-sm); background:var(--primary-subtle); color:var(--primary-color); font-size:.76rem; }
-  .sweetness-default-items { display:block; margin-top:5px; }
-  .sweetness-default-items strong { color:inherit; font-size:inherit; }
-  .sweetness-level-options { display:grid; grid-template-columns:repeat(6,minmax(105px,1fr)); gap:8px; margin:14px 0; }
-  .sweetness-level-choice { display:flex; align-items:flex-start; gap:8px; padding:10px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-color); cursor:pointer; }
-  .sweetness-level-choice input { margin-top:3px; accent-color:var(--primary-color); }
-  .sweetness-level-choice span { display:grid; gap:2px; }
-  .sweetness-level-choice strong { font-size:.74rem; white-space:nowrap; }
-  .sweetness-level-choice small { color:var(--text-muted); font-size:.68rem; }
-  .sweetener-table-wrap { overflow-x:auto; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--surface-color); }
-  .sweetener-table { width:100%; min-width:1500px; border-collapse:collapse; }
-  .sweetener-table th,.sweetener-table td { padding:7px; border-bottom:1px solid var(--border-color); text-align:left; }
-  .sweetener-table th { color:var(--text-muted); background:var(--surface-raised); font-size:.68rem; white-space:nowrap; }
-  .sweetener-table td:first-child { min-width:220px; }
-  .sweetener-table td:nth-child(2) { min-width:105px; }
-  .sweetener-table td:not(:first-child):not(:nth-child(2)):not(:last-child) { min-width:100px; }
-  .sweetener-table .form-control { min-width:88px; padding:8px; font-size:.78rem; }
-  .sweetener-table .sweetener-dispense-label { min-width:130px; }
-  .sweetener-measure-input { display:flex; align-items:center; gap:6px; min-width:130px; }
-  .sweetener-measure-input .form-control { min-width:84px; }
-  .sweetener-measure-unit { flex:0 0 auto; color:var(--text-muted); font-size:.72rem; font-weight:700; }
-  .sweetness-editor > small { display:block; margin-top:9px; color:var(--text-muted); }
+  .recipe-product-search {
+    min-width: 0;
+    position: relative;
+  }
+
+  .recipe-product-search:focus-within {
+    z-index: 25;
+  }
+
+  .recipe-product-search .form-hint {
+    display: block;
+    margin-top: 6px;
+  }
+
+  .recipe-product-search .form-control:focus {
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 14%, transparent);
+  }
+
+  .recipe-product-results {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% - 18px);
+    left: 0;
+    right: 0;
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 5px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--surface-color);
+    box-shadow: var(--shadow-md);
+  }
+
+  .recipe-product-results[hidden] {
+    display: none;
+  }
+
+  .recipe-product-result {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    width: 100%;
+    gap: 2px;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .recipe-product-result:hover,
+  .recipe-product-result:focus-visible,
+  .recipe-product-result[aria-selected="true"] {
+    outline: none;
+    background: var(--surface-raised);
+  }
+
+  .recipe-product-result strong {
+    font-size: .82rem;
+    font-weight: 600;
+  }
+
+  .recipe-product-result small {
+    color: var(--text-muted);
+    font-size: .72rem;
+  }
+
+  .recipe-product-no-results {
+    padding: 10px;
+    color: var(--text-muted);
+    font-size: .78rem;
+  }
+
+  .recipe-editor-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .recipe-editor-name {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .recipe-editor-name i {
+    color: var(--primary-color);
+  }
+
+  .recipe-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .recipe-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  .recipe-search {
+    max-width: 300px;
+    position: relative;
+    flex: 1;
+  }
+
+  .recipe-search i {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .recipe-search input {
+    padding-left: 35px;
+  }
+
+  .recipe-table-wrap {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+  }
+
+  .recipe-table-wrap .data-table {
+    margin: 0;
+  }
+
+  .recipe-table-wrap .data-table th {
+    white-space: nowrap;
+  }
+
+  .recipe-table-wrap .data-table tr[hidden] {
+    display: none !important;
+  }
+
+  .recipe-stock-value {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .recipe-unit {
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  .recipe-qty {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .recipe-quantity-input-wrap {
+    position: relative;
+    min-width: 120px;
+  }
+
+  .recipe-quantity-input-wrap .recipe-qty {
+    width: 100%;
+  }
+
+  .recipe-inherited-amount {
+    position: absolute;
+    left: 12px;
+    right: 28px;
+    top: 50%;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: .76rem;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .recipe-inherited-amount[hidden] {
+    display: none;
+  }
+
+  .recipe-row-count {
+    color: var(--text-muted);
+    font-size: .76rem;
+    white-space: nowrap;
+  }
+
+  .recipe-empty-filter {
+    display: none;
+    padding: 20px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .recipe-editor-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin-bottom: 16px;
+    padding: 11px 13px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    font-size: .78rem;
+    line-height: 1.5;
+  }
+
+  .recipe-editor-note i {
+    margin-top: 2px;
+    color: var(--primary-color);
+  }
+
+  .recipe-save-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .recipe-amount-controls {
+    display: grid;
+    grid-template-columns: minmax(120px, 1fr) minmax(82px, .65fr);
+    gap: 8px;
+    max-width: 340px;
+  }
+
+  .recipe-amount-controls>.form-control {
+    min-width: 0;
+  }
+
+  .sweetness-editor {
+    display: block;
+    margin: 0 0 18px;
+    padding: 16px;
+  }
+
+  .sweetness-editor-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .sweetness-editor-heading strong {
+    color: var(--text-primary);
+    font-size: .92rem;
+  }
+
+  .sweetness-editor-help {
+    margin-top: 5px;
+    color: var(--text-secondary);
+  }
+
+  .sweetness-inherit-note {
+    margin-top: 12px;
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+    font-size: .76rem;
+  }
+
+  .sweetness-default-items {
+    display: block;
+    margin-top: 5px;
+  }
+
+  .sweetness-default-items strong {
+    color: inherit;
+    font-size: inherit;
+  }
+
+  .sweetness-level-options {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(105px, 1fr));
+    gap: 8px;
+    margin: 14px 0;
+  }
+
+  .sweetness-level-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--surface-color);
+    cursor: pointer;
+  }
+
+  .sweetness-level-choice input {
+    margin-top: 3px;
+    accent-color: var(--primary-color);
+  }
+
+  .sweetness-level-choice span {
+    display: grid;
+    gap: 2px;
+  }
+
+  .sweetness-level-choice strong {
+    font-size: .74rem;
+    white-space: nowrap;
+  }
+
+  .sweetness-level-choice small {
+    color: var(--text-muted);
+    font-size: .68rem;
+  }
+
+  .sweetener-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--surface-color);
+  }
+
+  .sweetener-table {
+    width: 100%;
+    min-width: 1500px;
+    border-collapse: collapse;
+  }
+
+  .sweetener-table th,
+  .sweetener-table td {
+    padding: 7px;
+    border-bottom: 1px solid var(--border-color);
+    text-align: left;
+  }
+
+  .sweetener-table th {
+    color: var(--text-muted);
+    background: var(--surface-raised);
+    font-size: .68rem;
+    white-space: nowrap;
+  }
+
+  .sweetener-table td:first-child {
+    min-width: 220px;
+  }
+
+  .sweetener-table td:nth-child(2) {
+    min-width: 105px;
+  }
+
+  .sweetener-table td:not(:first-child):not(:nth-child(2)):not(:last-child) {
+    min-width: 100px;
+  }
+
+  .sweetener-table .form-control {
+    min-width: 88px;
+    padding: 8px;
+    font-size: .78rem;
+  }
+
+  .sweetener-table .sweetener-dispense-label {
+    min-width: 130px;
+  }
+
+  .sweetener-measure-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 130px;
+  }
+
+  .sweetener-measure-input .form-control {
+    min-width: 84px;
+  }
+
+  .sweetener-measure-unit {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: .72rem;
+    font-weight: 700;
+  }
+
+  .sweetness-editor>small {
+    display: block;
+    margin-top: 9px;
+    color: var(--text-muted);
+  }
 
   .recipe-table-wrap {
     overflow-x: auto;
   }
 
-  .recipe-qty { width:100%; min-width:120px; }
+  .recipe-qty {
+    width: 100%;
+    min-width: 120px;
+  }
 
   .recipe-size-hint {
     color: var(--text-muted);
@@ -344,22 +768,65 @@ layoutHeader('Recipes');
   }
 
   @media (max-width: 900px) {
-    .recipe-selectors { grid-template-columns:minmax(0,1.2fr) minmax(190px,.8fr); }
+    .recipe-selectors {
+      grid-template-columns: minmax(0, 1.2fr) minmax(190px, .8fr);
+    }
   }
+
   @media (max-width: 640px) {
-    .recipe-selectors { grid-template-columns:1fr; }
-    .recipe-selectors:not(.has-size-selector) { grid-template-columns:1fr; }
-    .recipe-product-search { grid-column:auto; }
-    .recipe-qty { min-width:110px; }
-    .recipe-amount-controls { grid-template-columns:minmax(110px,1fr) minmax(76px,.65fr); }
-    .recipe-hero-top { padding:16px; }
-    .recipe-selectors { padding:0 16px 16px; }
-    .recipe-toolbar,.recipe-save-row { align-items:stretch; flex-direction:column; }
-    .recipe-search { max-width:none; }
-    .recipe-save-row .btn { width:100%; }
-    .recipe-editor-head { flex-direction:column; }
-    .sweetness-editor-heading { flex-direction:column; }
-    .sweetness-level-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .recipe-selectors {
+      grid-template-columns: 1fr;
+    }
+
+    .recipe-selectors:not(.has-size-selector) {
+      grid-template-columns: 1fr;
+    }
+
+    .recipe-product-search {
+      grid-column: auto;
+    }
+
+    .recipe-qty {
+      min-width: 110px;
+    }
+
+    .recipe-amount-controls {
+      grid-template-columns: minmax(110px, 1fr) minmax(76px, .65fr);
+    }
+
+    .recipe-hero-top {
+      padding: 16px;
+    }
+
+    .recipe-selectors {
+      padding: 0 16px 16px;
+    }
+
+    .recipe-toolbar,
+    .recipe-save-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .recipe-search {
+      max-width: none;
+    }
+
+    .recipe-save-row .btn {
+      width: 100%;
+    }
+
+    .recipe-editor-head {
+      flex-direction: column;
+    }
+
+    .sweetness-editor-heading {
+      flex-direction: column;
+    }
+
+    .sweetness-level-options {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 </style>
 
@@ -379,33 +846,36 @@ layoutHeader('Recipes');
 <section class="recipe-hero" aria-labelledby="recipe-setup-heading">
   <div class="recipe-hero-top">
     <span class="recipe-hero-icon"><i class="fa-solid fa-list-check" aria-hidden="true"></i></span>
-    <div><h2 id="recipe-setup-heading"><?= !empty($selectedProduct['has_sizes']) ? 'Select a product and size' : 'Select a product' ?></h2><p>Then review or edit the stock used for one serving.</p></div>
+    <div>
+      <h2 id="recipe-setup-heading"><?= !empty($selectedProduct['has_sizes']) ? 'Select a product and size' : 'Select a product' ?></h2>
+      <p>Then review or edit the stock used for one serving.</p>
+    </div>
   </div>
   <form method="GET" class="recipe-selectors <?= !empty($selectedProduct['has_sizes']) ? 'has-size-selector' : '' ?>">
-      <div class="form-group recipe-product-search" style="margin:0">
-        <label class="form-label" for="recipe-product-search">Product</label>
-        <input class="form-control" type="search" id="recipe-product-search" role="combobox" aria-autocomplete="list" aria-controls="recipe-product-search-results" aria-expanded="false" aria-label="Choose or search products" placeholder="Click to browse or type to search" autocomplete="off" value="<?= $hasExplicitProductSelection && $selectedProduct ? e($selectedProduct['name'] . ' · ' . $selectedProduct['category_name']) : '' ?>" data-selected-display="<?= $hasExplicitProductSelection && $selectedProduct ? e($selectedProduct['name'] . ' · ' . $selectedProduct['category_name']) : '' ?>" <?= !$products ? 'disabled' : '' ?>>
-        <input type="hidden" name="product_id" id="recipe-product" value="<?= (int) $selectedProductId ?>">
-        <select id="recipe-product-options" hidden aria-hidden="true" tabindex="-1">
-          <?php foreach ($products as $product): ?>
-            <option value="<?= (int) $product['id'] ?>" data-search="<?= e(mb_strtolower($product['name'] . ' ' . $product['category_name'])) ?>" data-name="<?= e($product['name']) ?>" data-category="<?= e($product['category_name']) ?>" <?= (int) $product['id'] === $selectedProductId ? 'selected' : '' ?>><?= e($product['name']) ?> · <?= e($product['category_name']) ?></option>
+    <div class="form-group recipe-product-search" style="margin:0">
+      <label class="form-label" for="recipe-product-search">Product</label>
+      <input class="form-control" type="search" id="recipe-product-search" role="combobox" aria-autocomplete="list" aria-controls="recipe-product-search-results" aria-expanded="false" aria-label="Choose or search products" placeholder="Click to browse or type to search" autocomplete="off" value="<?= $hasExplicitProductSelection && $selectedProduct ? e($selectedProduct['name'] . ' · ' . $selectedProduct['category_name']) : '' ?>" data-selected-display="<?= $hasExplicitProductSelection && $selectedProduct ? e($selectedProduct['name'] . ' · ' . $selectedProduct['category_name']) : '' ?>" <?= !$products ? 'disabled' : '' ?>>
+      <input type="hidden" name="product_id" id="recipe-product" value="<?= (int) $selectedProductId ?>">
+      <select id="recipe-product-options" hidden aria-hidden="true" tabindex="-1">
+        <?php foreach ($products as $product): ?>
+          <option value="<?= (int) $product['id'] ?>" data-search="<?= e(mb_strtolower($product['name'] . ' ' . $product['category_name'])) ?>" data-name="<?= e($product['name']) ?>" data-category="<?= e($product['category_name']) ?>" <?= (int) $product['id'] === $selectedProductId ? 'selected' : '' ?>><?= e($product['name']) ?> · <?= e($product['category_name']) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <small class="form-hint" id="recipe-product-match-count" aria-live="polite">Click to browse <?= count($products) ?> available product<?= count($products) === 1 ? '' : 's' ?>, or type to filter.</small>
+      <div class="recipe-product-results" id="recipe-product-search-results" role="listbox" aria-label="Products" hidden>
+      </div>
+    </div>
+    <?php if (!empty($selectedProduct['has_sizes'])): ?>
+      <div class="form-group" style="margin:0">
+        <label class="form-label" for="recipe-size">Recipe version</label>
+        <select class="form-control" name="size_label" id="recipe-size" onchange="this.form.submit()">
+          <option value="" <?= $selectedSize === '' ? 'selected' : '' ?>>Default · used unless overridden</option>
+          <?php foreach ($sizeLabels as $label): ?>
+            <option value="<?= e($label) ?>" <?= $selectedSize === $label ? 'selected' : '' ?>><?= e($label) ?> size override</option>
           <?php endforeach; ?>
         </select>
-        <small class="form-hint" id="recipe-product-match-count" aria-live="polite">Click to browse <?= count($products) ?> available product<?= count($products) === 1 ? '' : 's' ?>, or type to filter.</small>
-        <div class="recipe-product-results" id="recipe-product-search-results" role="listbox" aria-label="Products" hidden>
-        </div>
       </div>
-      <?php if (!empty($selectedProduct['has_sizes'])): ?>
-        <div class="form-group" style="margin:0">
-          <label class="form-label" for="recipe-size">Recipe version</label>
-          <select class="form-control" name="size_label" id="recipe-size" onchange="this.form.submit()">
-            <option value="" <?= $selectedSize === '' ? 'selected' : '' ?>>Default · used unless overridden</option>
-            <?php foreach ($sizeLabels as $label): ?>
-              <option value="<?= e($label) ?>" <?= $selectedSize === $label ? 'selected' : '' ?>><?= e($label) ?> size override</option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-      <?php endif; ?>
+    <?php endif; ?>
   </form>
 </section>
 
@@ -419,7 +889,10 @@ layoutHeader('Recipes');
   <div class="card">
     <div class="card-header">
       <div class="recipe-editor-head">
-        <div><div class="card-title recipe-editor-name"><i class="fa-solid fa-flask"></i> <?= e($selectedProduct['name']) ?> <span aria-hidden="true">·</span> <?= $selectedSize !== '' ? e($selectedSize) . ' recipe' : 'Default recipe' ?></div><div class="text-muted" style="font-size:12px;margin-top:5px"><?= e($selectedProduct['category_name']) ?><?= !empty($selectedProduct['has_sizes']) ? ' · size-aware product' : ' · one recipe for all servings' ?></div></div>
+        <div>
+          <div class="card-title recipe-editor-name"><i class="fa-solid fa-flask"></i> <?= e($selectedProduct['name']) ?> <span aria-hidden="true">·</span> <?= $selectedSize !== '' ? e($selectedSize) . ' recipe' : 'Default recipe' ?></div>
+          <div class="text-muted" style="font-size:12px;margin-top:5px"><?= e($selectedProduct['category_name']) ?><?= !empty($selectedProduct['has_sizes']) ? ' · size-aware product' : ' · one recipe for all servings' ?></div>
+        </div>
         <span class="recipe-count"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> <?= $configuredIngredientCount ?> ingredient<?= $configuredIngredientCount === 1 ? '' : 's' ?> used</span>
       </div>
     </div>
@@ -447,60 +920,88 @@ layoutHeader('Recipes');
               </div>
               <div class="sweetness-inherit-note">
                 <strong>Enabled levels:</strong>
-                <?php $enabledSweetnessLabels = []; foreach ($sweetnessDefinitions as $percent => $definition) if (!empty($sweetnessLevelState[$percent]['enabled'])) $enabledSweetnessLabels[] = $definition['label']; echo $enabledSweetnessLabels ? e(implode(', ', $enabledSweetnessLabels)) : 'No levels configured yet'; ?>
-                <?php $defaultSweetenerNames = []; foreach ($sweetenerState as $sweetener) foreach ($inventoryItems as $item) if ((int) $item['id'] === (int) $sweetener['item_id']) { $defaultSweetenerNames[] = $item['name']; break; } ?>
+                <?php $enabledSweetnessLabels = [];
+                foreach ($sweetnessDefinitions as $percent => $definition) if (!empty($sweetnessLevelState[$percent]['enabled'])) $enabledSweetnessLabels[] = $definition['label'];
+                echo $enabledSweetnessLabels ? e(implode(', ', $enabledSweetnessLabels)) : 'No levels configured yet'; ?>
+                <?php $defaultSweetenerNames = [];
+                foreach ($sweetenerState as $sweetener) foreach ($inventoryItems as $item) if ((int) $item['id'] === (int) $sweetener['item_id']) {
+                  $defaultSweetenerNames[] = $item['name'];
+                  break;
+                } ?>
                 <span class="sweetness-default-items"><strong>Ingredients:</strong> <?= $defaultSweetenerNames ? e(implode(', ', array_unique($defaultSweetenerNames))) : 'None configured' ?></span>
               </div>
               <small>Inventory deducts the configured recipe-unit quantity. To change sweetness for only one drink size, select that size above and edit its override here.</small>
             </section>
           <?php else: ?>
-          <section class="recipe-editor-note sweetness-editor" aria-labelledby="sweetness-recipe-title">
-            <div class="sweetness-editor-heading">
-              <div><strong id="sweetness-recipe-title"><i class="fa-solid fa-cubes-stacked" aria-hidden="true"></i> Sweetness options</strong>
-            <div class="sweetness-editor-help">Choose the levels customers can select and the sweetener amount used per drink. Optionally define a serving measure such as a pump or scoop. Example: if one pump is 5 ml, enter <strong>pump</strong> and <strong>5</strong>; customers will see the equivalent pump count. Inventory still deducts the exact recipe-unit amount.</div>
+            <section class="recipe-editor-note sweetness-editor" aria-labelledby="sweetness-recipe-title">
+              <div class="sweetness-editor-heading">
+                <div><strong id="sweetness-recipe-title"><i class="fa-solid fa-cubes-stacked" aria-hidden="true"></i> Sweetness options</strong>
+                  <div class="sweetness-editor-help">Choose the levels customers can select and the sweetener amount used per drink. Optionally define a serving measure such as a pump or scoop. Example: if one pump is 5 ml, enter <strong>pump</strong> and <strong>5</strong>; customers will see the equivalent pump count. Inventory still deducts the exact recipe-unit amount.</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline" id="add-sweetener-row"><i class="fa-solid fa-plus"></i> Add sweetener</button>
               </div>
-              <button type="button" class="btn btn-sm btn-outline" id="add-sweetener-row"><i class="fa-solid fa-plus"></i> Add sweetener</button>
-            </div>
-            <?php if ($selectedSize !== '' && $sweetnessDataSize === ''): ?><div class="sweetness-inherit-note">No size-specific sweetness recipe exists yet; these values start from the default recipe. Saving creates a size-specific copy.</div><?php endif; ?>
-            <div class="sweetness-level-options">
-              <?php foreach ($sweetnessDefinitions as $percent => $definition): ?>
-                <label class="sweetness-level-choice"><input type="checkbox" name="sweetness_enabled[]" value="<?= (int) $percent ?>" <?= !empty($sweetnessLevelState[$percent]['enabled']) ? 'checked' : '' ?>><span><strong><?= e($definition['label']) ?></strong><small><?= (int) $percent ?>%</small></span></label>
-              <?php endforeach; ?>
-            </div>
-            <div class="sweetener-table-wrap">
-              <table class="sweetener-table">
-                <thead><tr><th>Inventory sweetener</th><th>Recipe unit</th><th>Serving measure</th><th>Amount in one measure</th><?php foreach ($sweetnessDefinitions as $percent => $definition): ?><th><?= e($definition['label']) ?> · per drink (recipe unit)</th><?php endforeach; ?><th></th></tr></thead>
-                <tbody id="sweetener-rows">
-                  <?php foreach ($sweetenerState as $rowIndex => $sweetener):
-                    $selectedItem = null;
-                    foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === (int) $sweetener['item_id']) { $selectedItem = $candidate; break; }
-                    $units = $selectedItem ? inventoryCompatibleRecipeUnits($selectedItem) : [];
-                    $selectedUnit = (string) ($sweetener['unit'] ?: ($selectedItem['unit'] ?? ''));
-                  ?>
-                    <tr class="sweetener-row">
-                      <td><select class="form-control sweetener-item" name="sweetener_rows[<?= e((string) $rowIndex) ?>][item_id]"><option value="">Choose inventory item</option><?php foreach ($inventoryItems as $item): ?><option value="<?= (int) $item['id'] ?>" data-units="<?= e(json_encode(inventoryCompatibleRecipeUnits($item))) ?>" <?= (int) $item['id'] === (int) $sweetener['item_id'] ? 'selected' : '' ?>><?= e($item['name']) ?> (<?= e($item['unit']) ?>)</option><?php endforeach; ?></select></td>
-                      <td><select class="form-control sweetener-unit" name="sweetener_rows[<?= e((string) $rowIndex) ?>][unit]"><?php foreach ($units as $unit): ?><option value="<?= e($unit) ?>" <?= strcasecmp($unit, $selectedUnit) === 0 ? 'selected' : '' ?>><?= e($unit) ?></option><?php endforeach; ?><?php if (!$units): ?><option value="">Choose item first</option><?php endif; ?></select></td>
-                      <td><input class="form-control sweetener-dispense-label" type="text" maxlength="30" name="sweetener_rows[<?= e((string) $rowIndex) ?>][dispense_label]" value="<?= e($sweetener['dispense_label'] ?? '') ?>" placeholder="e.g. pump, scoop"></td>
-                      <td><div class="sweetener-measure-input"><input class="form-control sweetener-dispense-quantity" type="number" min="0.001" max="999999999" step="0.001" name="sweetener_rows[<?= e((string) $rowIndex) ?>][quantity_per_dispense]" value="<?= ($sweetener['quantity_per_dispense'] ?? '') === '' ? '' : e(recipeQuantityInput($sweetener['quantity_per_dispense'])) ?>" placeholder="e.g. 5"><span class="sweetener-measure-unit"><?= e($selectedUnit) ?></span></div></td>
-                      <?php foreach ($sweetnessDefinitions as $percent => $definition): $amount = $sweetener['amounts'][$percent] ?? null; ?>
-                        <td><input class="form-control sweetness-quantity" type="number" min="0" max="999999999" step="0.001" name="sweetener_rows[<?= e((string) $rowIndex) ?>][amounts][<?= (int) $percent ?>]" value="<?= $amount === null ? '' : e(recipeQuantityInput($amount)) ?>" placeholder="0" aria-label="<?= e($definition['label']) ?> quantity"></td>
-                      <?php endforeach; ?>
-                      <td><button type="button" class="btn btn-ghost btn-sm remove-sweetener" aria-label="Remove sweetener"><i class="fa-solid fa-trash"></i></button></td>
+              <?php if ($selectedSize !== '' && $sweetnessDataSize === ''): ?><div class="sweetness-inherit-note">No size-specific sweetness recipe exists yet; these values start from the default recipe. Saving creates a size-specific copy.</div><?php endif; ?>
+              <div class="sweetness-level-options">
+                <?php foreach ($sweetnessDefinitions as $percent => $definition): ?>
+                  <label class="sweetness-level-choice"><input type="checkbox" name="sweetness_enabled[]" value="<?= (int) $percent ?>" <?= !empty($sweetnessLevelState[$percent]['enabled']) ? 'checked' : '' ?>><span><strong><?= e($definition['label']) ?></strong><small><?= (int) $percent ?>%</small></span></label>
+                <?php endforeach; ?>
+              </div>
+              <div class="sweetener-table-wrap">
+                <table class="sweetener-table">
+                  <thead>
+                    <tr>
+                      <th>Inventory sweetener</th>
+                      <th>Recipe unit</th>
+                      <th>Serving measure</th>
+                      <th>Amount in one measure</th><?php foreach ($sweetnessDefinitions as $percent => $definition): ?><th><?= e($definition['label']) ?> · per drink (recipe unit)</th><?php endforeach; ?><th></th>
                     </tr>
-                  <?php endforeach; ?>
-                </tbody>
-              </table>
-            </div>
-            <small>Sweetness columns always store the actual recipe-unit quantity used by inventory. A serving measure is an optional display conversion for customers and baristas. Leave it blank to show the amount in the recipe unit. Multiple sweetener ingredients are supported.</small>
-            <template id="sweetener-row-template"><tr class="sweetener-row">
-              <td><select class="form-control sweetener-item" data-name="item_id"><option value="">Choose inventory item</option><?php foreach ($inventoryItems as $item): ?><option value="<?= (int) $item['id'] ?>" data-units="<?= e(json_encode(inventoryCompatibleRecipeUnits($item))) ?>"><?= e($item['name']) ?> (<?= e($item['unit']) ?>)</option><?php endforeach; ?></select></td>
-              <td><select class="form-control sweetener-unit" data-name="unit"><option value="">Choose item first</option></select></td>
-              <td><input class="form-control sweetener-dispense-label" type="text" maxlength="30" data-name="dispense_label" placeholder="e.g. pump, scoop"></td>
-              <td><div class="sweetener-measure-input"><input class="form-control sweetener-dispense-quantity" type="number" min="0.001" max="999999999" step="0.001" data-name="quantity_per_dispense" placeholder="e.g. 5"><span class="sweetener-measure-unit"></span></div></td>
-              <?php foreach ($sweetnessDefinitions as $percent => $definition): ?><td><input class="form-control sweetness-quantity" type="number" min="0" max="999999999" step="0.001" data-name="amounts[<?= (int) $percent ?>]" placeholder="0" aria-label="<?= e($definition['label']) ?> quantity"></td><?php endforeach; ?>
-              <td><button type="button" class="btn btn-ghost btn-sm remove-sweetener" aria-label="Remove sweetener"><i class="fa-solid fa-trash"></i></button></td>
-            </tr></template>
-          </section>
+                  </thead>
+                  <tbody id="sweetener-rows">
+                    <?php foreach ($sweetenerState as $rowIndex => $sweetener):
+                      $selectedItem = null;
+                      foreach ($inventoryItems as $candidate) if ((int) $candidate['id'] === (int) $sweetener['item_id']) {
+                        $selectedItem = $candidate;
+                        break;
+                      }
+                      $units = $selectedItem ? inventoryCompatibleRecipeUnits($selectedItem) : [];
+                      $selectedUnit = (string) ($sweetener['unit'] ?: ($selectedItem['unit'] ?? ''));
+                    ?>
+                      <tr class="sweetener-row">
+                        <td><select class="form-control sweetener-item" name="sweetener_rows[<?= e((string) $rowIndex) ?>][item_id]">
+                            <option value="">Choose inventory item</option><?php foreach ($inventoryItems as $item): ?><option value="<?= (int) $item['id'] ?>" data-units="<?= e(json_encode(inventoryCompatibleRecipeUnits($item))) ?>" <?= (int) $item['id'] === (int) $sweetener['item_id'] ? 'selected' : '' ?>><?= e($item['name']) ?> (<?= e($item['unit']) ?>)</option><?php endforeach; ?>
+                          </select></td>
+                        <td><select class="form-control sweetener-unit" name="sweetener_rows[<?= e((string) $rowIndex) ?>][unit]"><?php foreach ($units as $unit): ?><option value="<?= e($unit) ?>" <?= strcasecmp($unit, $selectedUnit) === 0 ? 'selected' : '' ?>><?= e($unit) ?></option><?php endforeach; ?><?php if (!$units): ?><option value="">Choose item first</option><?php endif; ?></select></td>
+                        <td><input class="form-control sweetener-dispense-label" type="text" maxlength="30" name="sweetener_rows[<?= e((string) $rowIndex) ?>][dispense_label]" value="<?= e($sweetener['dispense_label'] ?? '') ?>" placeholder="e.g. pump, scoop"></td>
+                        <td>
+                          <div class="sweetener-measure-input"><input class="form-control sweetener-dispense-quantity" type="number" min="0.001" max="999999999" step="0.001" name="sweetener_rows[<?= e((string) $rowIndex) ?>][quantity_per_dispense]" value="<?= ($sweetener['quantity_per_dispense'] ?? '') === '' ? '' : e(recipeQuantityInput($sweetener['quantity_per_dispense'])) ?>" placeholder="e.g. 5"><span class="sweetener-measure-unit"><?= e($selectedUnit) ?></span></div>
+                        </td>
+                        <?php foreach ($sweetnessDefinitions as $percent => $definition): $amount = $sweetener['amounts'][$percent] ?? null; ?>
+                          <td><input class="form-control sweetness-quantity" type="number" min="0" max="999999999" step="0.001" name="sweetener_rows[<?= e((string) $rowIndex) ?>][amounts][<?= (int) $percent ?>]" value="<?= $amount === null ? '' : e(recipeQuantityInput($amount)) ?>" placeholder="0" aria-label="<?= e($definition['label']) ?> quantity"></td>
+                        <?php endforeach; ?>
+                        <td><button type="button" class="btn btn-ghost btn-sm remove-sweetener" aria-label="Remove sweetener"><i class="fa-solid fa-trash"></i></button></td>
+                      </tr>
+                    <?php endforeach; ?>
+                  </tbody>
+                </table>
+              </div>
+              <small>Sweetness columns always store the actual recipe-unit quantity used by inventory. A serving measure is an optional display conversion for customers and baristas. Leave it blank to show the amount in the recipe unit. Multiple sweetener ingredients are supported.</small>
+              <template id="sweetener-row-template">
+                <tr class="sweetener-row">
+                  <td><select class="form-control sweetener-item" data-name="item_id">
+                      <option value="">Choose inventory item</option><?php foreach ($inventoryItems as $item): ?><option value="<?= (int) $item['id'] ?>" data-units="<?= e(json_encode(inventoryCompatibleRecipeUnits($item))) ?>"><?= e($item['name']) ?> (<?= e($item['unit']) ?>)</option><?php endforeach; ?>
+                    </select></td>
+                  <td><select class="form-control sweetener-unit" data-name="unit">
+                      <option value="">Choose item first</option>
+                    </select></td>
+                  <td><input class="form-control sweetener-dispense-label" type="text" maxlength="30" data-name="dispense_label" placeholder="e.g. pump, scoop"></td>
+                  <td>
+                    <div class="sweetener-measure-input"><input class="form-control sweetener-dispense-quantity" type="number" min="0.001" max="999999999" step="0.001" data-name="quantity_per_dispense" placeholder="e.g. 5"><span class="sweetener-measure-unit"></span></div>
+                  </td>
+                  <?php foreach ($sweetnessDefinitions as $percent => $definition): ?><td><input class="form-control sweetness-quantity" type="number" min="0" max="999999999" step="0.001" data-name="amounts[<?= (int) $percent ?>]" placeholder="0" aria-label="<?= e($definition['label']) ?> quantity"></td><?php endforeach; ?>
+                  <td><button type="button" class="btn btn-ghost btn-sm remove-sweetener" aria-label="Remove sweetener"><i class="fa-solid fa-trash"></i></button></td>
+                </tr>
+              </template>
+            </section>
           <?php endif; ?>
         <?php endif; ?>
         <div class="recipe-toolbar">
@@ -571,12 +1072,14 @@ layoutHeader('Recipes');
     const productResults = document.getElementById('recipe-product-search-results');
     if (productSearch && productSelect && productOptionsSelect && productCount && productResults) {
       const productOptions = Array.from(productOptionsSelect.options);
+
       function closeProductMatches() {
         productResults.hidden = true;
         productSearch.setAttribute('aria-expanded', 'false');
         productSearch.value = productSearch.dataset.selectedDisplay || '';
         productCount.textContent = `Click to browse ${productOptions.length} available product${productOptions.length === 1 ? '' : 's'}, or type to filter.`;
       }
+
       function showProductMatches() {
         const rawQuery = productSearch.value.trim();
         const query = rawQuery.toLocaleLowerCase();
@@ -588,13 +1091,16 @@ layoutHeader('Recipes');
           const searchable = option.dataset.search || option.textContent.toLocaleLowerCase();
           if (!query || searchable.includes(query)) {
             const rank = !query ? 0 : name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) ? 2 : category.startsWith(query) ? 3 : 4;
-            matches.push({ option, rank });
+            matches.push({
+              option,
+              rank
+            });
           }
         });
         matches.sort((a, b) => a.rank - b.rank || (a.option.dataset.name || '').localeCompare(b.option.dataset.name || ''));
-        productCount.textContent = rawQuery
-          ? `${matches.length} match${matches.length === 1 ? '' : 'es'} for “${rawQuery}”`
-          : `Showing all ${productOptions.length} available product${productOptions.length === 1 ? '' : 's'}`;
+        productCount.textContent = rawQuery ?
+          `${matches.length} match${matches.length === 1 ? '' : 'es'} for “${rawQuery}”` :
+          `Showing all ${productOptions.length} available product${productOptions.length === 1 ? '' : 's'}`;
         productResults.hidden = false;
         productSearch.setAttribute('aria-expanded', 'true');
         if (!matches.length) {
@@ -604,7 +1110,9 @@ layoutHeader('Recipes');
           productResults.append(empty);
           return;
         }
-        matches.forEach(({ option }) => {
+        matches.forEach(({
+          option
+        }) => {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'recipe-product-result';
@@ -647,13 +1155,16 @@ layoutHeader('Recipes');
     const addSweetenerButton = document.getElementById('add-sweetener-row');
     if (sweetenerRows && sweetenerTemplate && addSweetenerButton) {
       let nextSweetenerIndex = sweetenerRows.querySelectorAll('.sweetener-row').length;
+
       function setSweetenerUnits(row) {
         const itemSelect = row.querySelector('.sweetener-item');
         const unitSelect = row.querySelector('.sweetener-unit');
         if (!itemSelect || !unitSelect) return;
         const option = itemSelect.selectedOptions[0];
         let units = [];
-        try { units = JSON.parse(option?.dataset.units || '[]'); } catch (_) {}
+        try {
+          units = JSON.parse(option?.dataset.units || '[]');
+        } catch (_) {}
         const selected = unitSelect.value;
         unitSelect.replaceChildren();
         units.forEach(unit => {
@@ -671,11 +1182,13 @@ layoutHeader('Recipes');
         }
         updateMeasureUnit(row);
       }
+
       function updateMeasureUnit(row) {
         const unit = row.querySelector('.sweetener-unit')?.value || '';
         const target = row.querySelector('.sweetener-measure-unit');
         if (target) target.textContent = unit;
       }
+
       function addSweetenerRow() {
         const fragment = sweetenerTemplate.content.cloneNode(true);
         const row = fragment.querySelector('.sweetener-row');
@@ -716,6 +1229,7 @@ layoutHeader('Recipes');
     const rowCount = document.getElementById('recipe-row-count');
     if (!input || !empty || !toggleUnused) return;
     let showAllItems = false;
+
     function filterRecipeRows() {
       const query = input.value.trim().toLocaleLowerCase();
       let visible = 0;
@@ -726,9 +1240,9 @@ layoutHeader('Recipes');
         row.hidden = !show;
         if (show) visible++;
       });
-      empty.textContent = query
-        ? 'No stock items match your search.'
-        : (showAllItems ? 'No stock items are available.' : 'No ingredients are configured for this recipe yet. Show all stock items to add ingredients.');
+      empty.textContent = query ?
+        'No stock items match your search.' :
+        (showAllItems ? 'No stock items are available.' : 'No ingredients are configured for this recipe yet. Show all stock items to add ingredients.');
       empty.style.display = visible ? 'none' : 'block';
       toggleUnused.textContent = showAllItems ? 'Show recipe ingredients only' : 'Show all stock items';
       toggleUnused.setAttribute('aria-pressed', showAllItems ? 'true' : 'false');
@@ -736,11 +1250,16 @@ layoutHeader('Recipes');
       rowCount.textContent = showAllItems ? `${visible} stock item${visible === 1 ? '' : 's'} shown · ${usedCount} used` : `${visible} ingredient${visible === 1 ? '' : 's'} used`;
     }
     input.addEventListener('input', filterRecipeRows);
-    toggleUnused.addEventListener('click', () => { showAllItems = !showAllItems; filterRecipeRows(); });
+    toggleUnused.addEventListener('click', () => {
+      showAllItems = !showAllItems;
+      filterRecipeRows();
+    });
     rows.forEach(row => {
       const quantity = row.querySelector('.recipe-qty');
       const inheritedAmount = row.querySelector('.recipe-inherited-amount');
-      if (quantity && inheritedAmount) quantity.addEventListener('input', () => { inheritedAmount.hidden = quantity.value.trim() !== ''; });
+      if (quantity && inheritedAmount) quantity.addEventListener('input', () => {
+        inheritedAmount.hidden = quantity.value.trim() !== '';
+      });
     });
     filterRecipeRows();
   })();

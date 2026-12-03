@@ -295,7 +295,7 @@ layoutHeader('Refunds');
     line-height: 1.5;
   }
 
-  .refund-instruction > i {
+  .refund-instruction>i {
     flex: 0 0 auto;
     margin-top: 2px;
     color: var(--color-info, #28749b);
@@ -391,8 +391,8 @@ layoutHeader('Refunds');
     <div class="refund-intro-icon"><i class="fa-solid fa-arrow-rotate-left"></i></div>
     <div>
       <div class="text-muted" style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;margin-bottom:3px">Order management</div>
-    <div class="page-header-title">Refund review</div>
-    <div class="page-header-sub">Complete the refund in the payment account first, then record its transaction reference here.</div>
+      <div class="page-header-title">Refund review</div>
+      <div class="page-header-sub">Complete the refund in the payment account first, then record its transaction reference here.</div>
     </div>
   </div>
   <div class="page-header-actions"><a href="<?= APP_URL ?>/admin/sales.php" class="btn btn-ghost"><i class="fa-solid fa-arrow-left"></i> Sales</a></div>

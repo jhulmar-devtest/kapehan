@@ -21,9 +21,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
   $storeCloseTime = is_string($_POST['store_close_time'] ?? null) ? trim($_POST['store_close_time']) : '';
   $slotInterval = filter_var($_POST['pickup_slot_interval_minutes'] ?? null, FILTER_VALIDATE_INT);
   $slotCapacity = filter_var($_POST['pickup_slot_capacity'] ?? null, FILTER_VALIDATE_INT);
-  if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeOpenTime)
-      || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeCloseTime)
-      || $storeCloseTime <= $storeOpenTime) {
+  if (
+    !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeOpenTime)
+    || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $storeCloseTime)
+    || $storeCloseTime <= $storeOpenTime
+  ) {
     flash('global', 'Enter valid same-day store hours. Closing time must be later than opening time.', 'error');
     redirect(APP_URL . '/admin/settings.php');
   }
@@ -153,7 +155,10 @@ layoutHeader('Settings');
     transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
   }
 
-  .settings-section:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+  .settings-section:focus-within {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
 
   .settings-overview {
     display: grid;
@@ -165,15 +170,71 @@ layoutHeader('Settings');
     border-radius: var(--radius-lg);
     background: linear-gradient(115deg, var(--surface-color), var(--surface-raised));
   }
-  .settings-overview-copy { display:flex; align-items:center; gap:12px; }
-  .settings-overview-icon { display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px; border-radius:13px; color:var(--primary-color); background:var(--primary-subtle); }
-  .settings-overview h2 { margin:0; font-size:14px; }
-  .settings-overview p { margin:3px 0 0; color:var(--text-muted); font-size:12px; }
-  .settings-status-list { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
-  .settings-status { display:inline-flex; align-items:center; gap:7px; padding:7px 10px; border:1px solid var(--border-color); border-radius:999px; background:var(--surface-color); color:var(--text-secondary); font-size:11px; font-weight:700; white-space:nowrap; }
-  .settings-status::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--text-muted); }
-  .settings-status.is-on::before { background:var(--status-ready, #2f9e63); }
-  .settings-status.is-off::before { background:var(--primary-color); }
+
+  .settings-overview-copy {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .settings-overview-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+    color: var(--primary-color);
+    background: var(--primary-subtle);
+  }
+
+  .settings-overview h2 {
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .settings-overview p {
+    margin: 3px 0 0;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .settings-status-list {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .settings-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: var(--surface-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .settings-status::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+
+  .settings-status.is-on::before {
+    background: var(--status-ready, #2f9e63);
+  }
+
+  .settings-status.is-off::before {
+    background: var(--primary-color);
+  }
 
   .settings-section-head {
     display: flex;
@@ -235,14 +296,41 @@ layoutHeader('Settings');
   }
 
   .settings-toggle-card {
-    display:flex; align-items:flex-start; gap:12px; max-width:760px;
-    padding:14px 15px; border:1px solid var(--border-color); border-radius:var(--radius-md);
-    background:var(--surface-raised); cursor:pointer; transition:border-color var(--transition-fast), background var(--transition-fast);
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: 760px;
+    padding: 14px 15px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
   }
-  .settings-toggle-card:hover { border-color:var(--border-strong); }
-  .settings-toggle-card input { flex:0 0 auto; width:17px; height:17px; margin:2px 0 0; accent-color:var(--primary-color); }
-  .settings-toggle-card strong { display:block; color:var(--text-primary); font-size:13px; }
-  .settings-toggle-card .form-hint { display:block; margin-top:3px; line-height:1.5; }
+
+  .settings-toggle-card:hover {
+    border-color: var(--border-strong);
+  }
+
+  .settings-toggle-card input {
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    margin: 2px 0 0;
+    accent-color: var(--primary-color);
+  }
+
+  .settings-toggle-card strong {
+    display: block;
+    color: var(--text-primary);
+    font-size: 13px;
+  }
+
+  .settings-toggle-card .form-hint {
+    display: block;
+    margin-top: 3px;
+    line-height: 1.5;
+  }
 
   .settings-confirm {
     max-width: 460px;
@@ -374,8 +462,14 @@ layoutHeader('Settings');
   }
 
   @media(max-width:640px) {
-    .settings-overview { grid-template-columns:1fr; }
-    .settings-status-list { justify-content:flex-start; }
+    .settings-overview {
+      grid-template-columns: 1fr;
+    }
+
+    .settings-status-list {
+      justify-content: flex-start;
+    }
+
     .settings-section-head {
       padding: 16px
     }
@@ -428,7 +522,10 @@ layoutHeader('Settings');
   <div class="settings-overview" aria-label="Current store settings status">
     <div class="settings-overview-copy">
       <span class="settings-overview-icon"><i class="fa-solid fa-sliders" aria-hidden="true"></i></span>
-      <div><h2>Current operating status</h2><p>Quick view of what customers can use right now.</p></div>
+      <div>
+        <h2>Current operating status</h2>
+        <p>Quick view of what customers can use right now.</p>
+      </div>
     </div>
     <div class="settings-status-list">
       <span class="settings-status <?= $onlineOrderingOpen ? 'is-on' : 'is-off' ?>">Online orders <?= $onlineOrderingOpen ? 'open' : 'paused' ?></span>
@@ -486,7 +583,10 @@ layoutHeader('Settings');
 
   <div class="settings-section">
     <div class="settings-section-head"><span class="settings-section-icon"><i class="fa-solid fa-qrcode"></i></span>
-      <div><h2>GCash payment details</h2><p class="sub">Set the merchant account name, number, and QR together. Students and faculty use these details to pay for preorders; the cashier still verifies each transaction in the merchant account.</p></div>
+      <div>
+        <h2>GCash payment details</h2>
+        <p class="sub">Set the merchant account name, number, and QR together. Students and faculty use these details to pay for preorders; the cashier still verifies each transaction in the merchant account.</p>
+      </div>
     </div>
     <div class="settings-section-body">
       <?php if ($gcashQrKey && manualGcashImagePath($gcashQrKey, 'qr')): ?>

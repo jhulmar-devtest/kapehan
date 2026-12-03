@@ -38,12 +38,24 @@ function inventoryQuantityInStockUnit(PDO $db, int $itemId, float $quantity, str
     return round($quantity * $factor, 3);
   }
   $unitMap = [
-    'g' => ['mass', 1.0], 'gram' => ['mass', 1.0], 'grams' => ['mass', 1.0],
-    'kg' => ['mass', 1000.0], 'kilogram' => ['mass', 1000.0], 'kilograms' => ['mass', 1000.0],
-    'ml' => ['volume', 1.0], 'milliliter' => ['volume', 1.0], 'milliliters' => ['volume', 1.0],
-    'l' => ['volume', 1000.0], 'liter' => ['volume', 1000.0], 'liters' => ['volume', 1000.0],
-    'litre' => ['volume', 1000.0], 'litres' => ['volume', 1000.0],
-    'pc' => ['count', 1.0], 'pcs' => ['count', 1.0], 'piece' => ['count', 1.0], 'pieces' => ['count', 1.0],
+    'g' => ['mass', 1.0],
+    'gram' => ['mass', 1.0],
+    'grams' => ['mass', 1.0],
+    'kg' => ['mass', 1000.0],
+    'kilogram' => ['mass', 1000.0],
+    'kilograms' => ['mass', 1000.0],
+    'ml' => ['volume', 1.0],
+    'milliliter' => ['volume', 1.0],
+    'milliliters' => ['volume', 1.0],
+    'l' => ['volume', 1000.0],
+    'liter' => ['volume', 1000.0],
+    'liters' => ['volume', 1000.0],
+    'litre' => ['volume', 1000.0],
+    'litres' => ['volume', 1000.0],
+    'pc' => ['count', 1.0],
+    'pcs' => ['count', 1.0],
+    'piece' => ['count', 1.0],
+    'pieces' => ['count', 1.0],
   ];
   $fromKey = strtolower($fromUnit);
   $toKey = strtolower($toUnit);
@@ -113,8 +125,11 @@ function inventoryBatchSchemaAvailable(PDO $db): bool
 {
   static $available = null;
   if ($available === null) {
-    try { $available = (bool) $db->query("SHOW TABLES LIKE 'inventory_batches'")->fetchColumn(); }
-    catch (Throwable $e) { $available = false; }
+    try {
+      $available = (bool) $db->query("SHOW TABLES LIKE 'inventory_batches'")->fetchColumn();
+    } catch (Throwable $e) {
+      $available = false;
+    }
   }
   return $available;
 }
@@ -148,8 +163,10 @@ function inventoryConsumeBatches(PDO $db, int $itemId, float $quantity, string $
   if ($quantity <= 0) return (float) $currentOnHand;
   $batchSql = "SELECT id, remaining_quantity, purchase_cost_per_stock_unit, expires_at FROM inventory_batches WHERE inventory_item_id = ? AND status IN ('active','expired') AND remaining_quantity > 0";
   $params = [$itemId];
-  if ($specificBatchId !== null) { $batchSql .= ' AND id = ?'; $params[] = $specificBatchId; }
-  elseif (!$includeExpired) $batchSql .= ' AND (expires_at IS NULL OR expires_at > CURDATE())';
+  if ($specificBatchId !== null) {
+    $batchSql .= ' AND id = ?';
+    $params[] = $specificBatchId;
+  } elseif (!$includeExpired) $batchSql .= ' AND (expires_at IS NULL OR expires_at > CURDATE())';
   $batchSql .= $includeExpired ? ' ORDER BY expires_at IS NULL ASC, expires_at ASC, id ASC FOR UPDATE' : ' ORDER BY expires_at IS NULL ASC, expires_at ASC, id ASC FOR UPDATE';
   $stmt = $db->prepare($batchSql);
   $stmt->execute($params);
@@ -355,7 +372,10 @@ function inventorySweetnessConfig(PDO $db, int $productId, string $sizeLabel, ?i
   $effectiveSize = $sizeLabel !== '' && (int) $sizeStmt->fetchColumn() > 0 ? $sizeLabel : '';
   $where = 'product_id = ? AND size_label = ?';
   $params = [$productId, $effectiveSize];
-  if ($percent !== null) { $where .= ' AND sweetness_percent = ?'; $params[] = $percent; }
+  if ($percent !== null) {
+    $where .= ' AND sweetness_percent = ?';
+    $params[] = $percent;
+  }
   $stmt = $db->prepare("SELECT id, product_id, size_label, sweetness_percent, label, is_enabled FROM product_sweetness_levels WHERE {$where} ORDER BY sort_order, sweetness_percent");
   $stmt->execute($params);
   $levels = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -578,7 +598,10 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     if ($sweetnessPercent === null) {
       foreach (preg_split('/\s(?:·|-|–)\s/u', $note) as $notePart) {
         $legacyPercent = inventorySweetnessPercentFromSelection(trim($notePart));
-        if ($legacyPercent !== null) { $sweetnessPercent = $legacyPercent; break; }
+        if ($legacyPercent !== null) {
+          $sweetnessPercent = $legacyPercent;
+          break;
+        }
       }
     }
     $hasSweetenerSnapshot = false;
@@ -602,8 +625,9 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     if (!$recipeCache[$cacheKey] && !$hasSweetenerSnapshot) {
       if (!array_key_exists($productId, $trackedProductCache)) {
         $tracked = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? UNION SELECT 1 FROM product_sugar_recipes WHERE product_id = ? UNION SELECT 1 FROM product_sweetness_levels WHERE product_id = ? LIMIT 1');
-        try { $tracked->execute([$productId, $productId, $productId]); }
-        catch (PDOException $e) {
+        try {
+          $tracked->execute([$productId, $productId, $productId]);
+        } catch (PDOException $e) {
           if (!str_starts_with((string) $e->getCode(), '42')) throw $e;
           $tracked = $db->prepare('SELECT 1 FROM product_ingredients WHERE product_id = ? LIMIT 1');
           $tracked->execute([$productId]);
@@ -629,7 +653,7 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
     $detailId = (int) ($detail['id'] ?? 0);
     if ($detailId > 0 && inventoryOrderAddonSnapshotSchemaAvailable($db)) {
       $snapshotStmt = $db->prepare(
-          'SELECT i.inventory_item_id, i.qty_per_addon, i.recipe_unit, inv.unit, a.quantity_per_product
+        'SELECT i.inventory_item_id, i.qty_per_addon, i.recipe_unit, inv.unit, a.quantity_per_product
            FROM order_detail_addons a
            JOIN order_detail_addon_ingredients i ON i.order_detail_addon_id = a.id
            JOIN inventory_items inv ON inv.id = i.inventory_item_id
@@ -700,8 +724,11 @@ function inventoryRequirementsForDetails(PDO $db, array $details): array
 function inventoryStockSnapshot(PDO $db, ?array $itemIds = null, bool $forUpdate = false): array
 {
   if (!$db->inTransaction()) {
-    try { inventoryProcessExpiredBatches($db); }
-    catch (Throwable $e) { error_log('Could not process expired inventory before stock snapshot: ' . $e->getMessage()); }
+    try {
+      inventoryProcessExpiredBatches($db);
+    } catch (Throwable $e) {
+      error_log('Could not process expired inventory before stock snapshot: ' . $e->getMessage());
+    }
   }
   $params = [];
   $where = '';

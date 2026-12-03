@@ -42,18 +42,18 @@ $items = $items ?? [];
 
   <!-- Line items -->
   <div class="rcpt-items">
-<?php foreach ($items as $item): $addonTotal = array_sum(array_map(static fn($a) => (float)$a['price_at_time'] * (float)$a['quantity_per_product'] * (int)$item['quantity'], $item['addons'] ?? [])); ?>
+    <?php foreach ($items as $item): $addonTotal = array_sum(array_map(static fn($a) => (float)$a['price_at_time'] * (float)$a['quantity_per_product'] * (int)$item['quantity'], $item['addons'] ?? [])); ?>
       <div class="rcpt-item">
         <span class="rcpt-item-name"><?= e($item['name']) ?></span>
         <span class="rcpt-item-qty">×<?= (int)$item['quantity'] ?></span>
-    <span class="rcpt-item-sub"><?= peso((float)$item['subtotal'] - $addonTotal) ?></span>
+        <span class="rcpt-item-sub"><?= peso((float)$item['subtotal'] - $addonTotal) ?></span>
       </div>
-  <?php foreach (($item['addons'] ?? []) as $addon): $measure = (float)$addon['measurement_amount_snapshot'] * (float)$addon['quantity_per_product']; ?>
-    <div class="rcpt-item rcpt-item-addon">
-      <span class="rcpt-item-name">+ <?= e($addon['addon_name_snapshot']) ?><small style="display:block;color:var(--text-muted)"><?= rtrim(rtrim(number_format($measure, 3, '.', ''), '0'), '.') ?> <?= e($addon['measurement_unit_snapshot']) ?><?= (int)$item['quantity'] > 1 ? ' per item' : '' ?></small></span>
-      <span class="rcpt-item-sub"><?= peso((float)$addon['price_at_time'] * (float)$addon['quantity_per_product'] * (int)$item['quantity']) ?></span>
-    </div>
-  <?php endforeach; ?>
+      <?php foreach (($item['addons'] ?? []) as $addon): $measure = (float)$addon['measurement_amount_snapshot'] * (float)$addon['quantity_per_product']; ?>
+        <div class="rcpt-item rcpt-item-addon">
+          <span class="rcpt-item-name">+ <?= e($addon['addon_name_snapshot']) ?><small style="display:block;color:var(--text-muted)"><?= rtrim(rtrim(number_format($measure, 3, '.', ''), '0'), '.') ?> <?= e($addon['measurement_unit_snapshot']) ?><?= (int)$item['quantity'] > 1 ? ' per item' : '' ?></small></span>
+          <span class="rcpt-item-sub"><?= peso((float)$addon['price_at_time'] * (float)$addon['quantity_per_product'] * (int)$item['quantity']) ?></span>
+        </div>
+      <?php endforeach; ?>
       <?php if (!empty($item['customization_note'])): ?>
         <div class="rcpt-item-note"><?= e($item['customization_note']) ?></div>
       <?php endif; ?>
