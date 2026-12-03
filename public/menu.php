@@ -16,31 +16,9 @@
 require_once __DIR__ . '/../config/init.php';
 require_once __DIR__ . '/../includes/loyalty.php';
 require_once __DIR__ . '/../includes/inventory.php';
-require_once __DIR__ . '/../includes/paymongo.php';
 
 $role       = currentRole(); // null for guests
 $loggedIn   = isLoggedIn() && in_array($role, [ROLE_STUDENT, ROLE_FACULTY], true);
-
-// An online order the customer started but has not paid for yet. Shown as a
-// notice so leaving PayMongo's page (a failed or abandoned payment does not
-// return to this site) never leaves them wondering what happened to the order.
-$unpaidOrder = null;
-if ($loggedIn) {
-  $ownerColumn = $role === ROLE_STUDENT ? 'student_id' : 'faculty_id';
-  $unpaidStmt = Database::getInstance()->prepare(
-    "SELECT o.id, o.order_number
-       FROM orders o JOIN payments p ON p.order_id = o.id
-      WHERE o.{$ownerColumn} = ? AND o.status = 'pending'
-        AND p.gateway = 'paymongo' AND p.payment_status = 'pending'
-      ORDER BY o.id DESC LIMIT 1"
-  );
-  $unpaidStmt->execute([(int) currentUserId()]);
-  $unpaidOrder = $unpaidStmt->fetch(PDO::FETCH_ASSOC) ?: null;
-  // It may already be paid (webhook not arrived yet): confirm before nagging.
-  if ($unpaidOrder && paymongoReconcileThrottled(Database::getInstance(), (int) $unpaidOrder['id'], 15) === 'paid') {
-    $unpaidOrder = null;
-  }
-}
 
 // ---- Products: flat categories, no parent grouping (items 4 & 5) ----
 $db = Database::getInstance();
@@ -797,17 +775,56 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     .best-seller-filter {
       display: flex;
       align-items: center;
+      gap: 13px;
+      align-self: flex-start;
+      padding: 8px 9px 8px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      background: var(--surface-color);
+      box-shadow: var(--shadow-xs);
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+      white-space: nowrap;
+    }
+
+    .best-seller-filter:focus-within {
+      border-color: var(--primary-color);
+      box-shadow: 0 0 0 3px var(--primary-subtle);
+    }
+
+    .best-seller-filter-copy {
+      display: inline-flex;
+      align-items: center;
       gap: 8px;
       color: var(--text-secondary);
-      font-size: .78rem;
-      white-space: nowrap;
+      font-size: .72rem;
+      font-weight: 700;
+    }
+
+    .best-seller-filter-copy i {
+      color: var(--primary-color);
+      font-size: .82rem;
     }
 
     .best-seller-filter select {
       width: auto;
-      min-width: 132px;
-      padding: 8px 30px 8px 10px;
-      font-size: .82rem;
+      min-width: 148px;
+      height: 40px;
+      padding: 0 36px 0 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      background-color: var(--surface-raised);
+      color: var(--primary-color);
+      font-size: .8rem;
+      font-weight: 700;
+    }
+
+    .best-seller-filter select:hover {
+      border-color: var(--border-strong);
+    }
+
+    .best-seller-filter select:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
     }
 
     .featured-badge {
@@ -841,11 +858,13 @@ $asapQuantityLimit = asapOrderQuantityLimit();
 
       .best-seller-filter {
         width: 100%;
+        align-self: stretch;
         justify-content: space-between;
       }
 
       .best-seller-filter select {
         flex: 1;
+        min-width: 0;
       }
     }
 
@@ -2051,18 +2070,6 @@ $asapQuantityLimit = asapOrderQuantityLimit();
 
   <main class="container">
 
-    <?php if ($unpaidOrder): $unpaidUrl = APP_URL . '/payment-return.php?order=' . urlencode($unpaidOrder['order_number']); ?>
-      <div role="status" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0;padding:12px 16px;background:var(--accent-subtle);border:1px solid var(--accent-color);border-radius:var(--radius-sm)">
-        <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>
-        <span style="flex:1;min-width:220px;font-size:14px">
-          <strong>Order <?= e($unpaidOrder['order_number']) ?> is waiting for payment.</strong>
-          It is released if unpaid after <?= (int) PAYMONGO_UNPAID_ORDER_MINUTES ?> minutes.
-        </span>
-        <a class="btn btn-primary" style="padding:8px 14px;font-size:13px" href="<?= e($unpaidUrl) ?>&amp;resume=1">Complete payment</a>
-        <a class="btn btn-ghost" style="padding:8px 14px;font-size:13px" href="<?= e($unpaidUrl) ?>&amp;cancelled=1">Cancel order</a>
-      </div>
-    <?php endif; ?>
-
     <section class="menu-intro" aria-labelledby="menuTitle">
       <div class="menu-intro-copy">
         <div class="menu-eyebrow">EARIST Cavite Campus · Made for your day</div>
@@ -2094,7 +2101,8 @@ $asapQuantityLimit = asapOrderQuantityLimit();
             <p><?= e($section['description']) ?></p>
           </div>
           <?php if ($section['title'] === 'Best Sellers'): ?>
-            <label class="best-seller-filter">Sales period
+            <label class="best-seller-filter">
+              <span class="best-seller-filter-copy"><i class="fa-regular fa-calendar" aria-hidden="true"></i>Sales period</span>
               <select id="best-seller-period" class="form-control" aria-label="Filter Best Sellers by period">
                 <?php foreach (['today' => 'Today', 'week' => 'This week', 'month' => 'This month', 'all' => 'All time'] as $periodValue => $periodLabel): ?>
                   <option value="<?= e($periodValue) ?>" <?= $bestSellerPeriod === $periodValue ? 'selected' : '' ?>><?= e($periodLabel) ?></option>
@@ -2395,7 +2403,6 @@ $asapQuantityLimit = asapOrderQuantityLimit();
     const IS_LOGGED_IN = <?= $loggedIn ? 'true' : 'false' ?>;
     window.LOYALTY_BALANCE = <?= (int) $loyaltyBalance ?>;
     window.GCASH_REF_DIGITS = <?= (int) GCASH_REF_DIGITS ?>;
-    window.PAYMONGO_ENABLED = <?= paymongoEnabled() ? 'true' : 'false' ?>;
     window.LOYALTY_PRODUCT_REWARDS = <?= json_encode($loyaltyProductRewards, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     window.LOYALTY_REDEMPTION_RULES = <?= json_encode(['points_step' => (int) $loyaltyRules['redemption_points_step'], 'discount_amount' => (float) $loyaltyRules['redemption_discount_amount']]) ?>;
     window.LOYALTY_READY = <?= $loyaltyReady ? 'true' : 'false' ?>;

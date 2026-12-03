@@ -73,9 +73,6 @@
     <?php if (gcashPaymentNumber() === '' || gcashPaymentName() === ''): ?>
       <p class="cart-hint" style="color:var(--danger-color,#b42318);font-size:13px">The shop's GCash recipient name and number need to be set by an admin (Admin &rarr; Settings) before customers can pay.</p>
     <?php endif; ?>
-    <script>
-      window.PAYMONGO_ENABLED = <?= paymongoEnabled() ? 'true' : 'false' ?>;
-    </script>
     <label class="field-label" for="paymentProofFile">Payment receipt screenshot</label>
     <input class="field-input" id="paymentProofFile" type="file" accept="image/jpeg,image/png,image/webp">
     <small id="paymentProofHint" class="cart-hint" style="display:block;margin-top:6px">After paying, upload the full successful-payment receipt here. This is different from the shop QR above. The system reads the reference number from your receipt; the cashier still verifies the payment.</small>

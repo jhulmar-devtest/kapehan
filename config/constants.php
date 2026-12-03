@@ -34,13 +34,6 @@ define('GCASH_REF_DIGITS', 13);
 // Older manual-GCash pre-orders are highlighted to staff for review. They are
 // never auto-cancelled because the app cannot verify a transfer by reference alone.
 define('MANUAL_GCASH_REVIEW_MINUTES', 45);
-// PayMongo (online GCash). Real values go in config/secrets.php; these empty
-// defaults keep the app on the manual GCash-reference flow until they are set.
-if (!defined('PAYMONGO_SECRET_KEY'))     define('PAYMONGO_SECRET_KEY', '');
-if (!defined('PAYMONGO_WEBHOOK_SECRET')) define('PAYMONGO_WEBHOOK_SECRET', '');
-if (!defined('PAYMONGO_CA_BUNDLE'))      define('PAYMONGO_CA_BUNDLE', '');
-// Online orders left unpaid this long are cancelled automatically.
-define('PAYMONGO_UNPAID_ORDER_MINUTES', 45);
 define('PICKUP_MIN_LEAD_MINUTES', 5);
 
 // APP_URL auto-detects the host AND protocol so the app works on:

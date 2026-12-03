@@ -1,7 +1,6 @@
 <?php
 require_once __DIR__ . '/../config/init.php';
 require_once __DIR__ . '/../includes/loyalty.php';
-require_once __DIR__ . '/../includes/paymongo.php';
 requireRole(ROLE_STUDENT, ROLE_FACULTY);
 
 $db = Database::getInstance();
@@ -172,7 +171,6 @@ $gcashQrKeyForCheckout = trim((string) getSetting('gcash_qr_key', ''));
     window.LOYALTY_PRODUCT_REWARDS = <?= json_encode($loyaltyProductRewards, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     window.LOYALTY_REDEMPTION_RULES = <?= json_encode(['points_step' => (int) $loyaltyRules['redemption_points_step'], 'discount_amount' => (float) $loyaltyRules['redemption_discount_amount']]) ?>;
     window.LOYALTY_READY = <?= $loyaltyReady ? 'true' : 'false' ?>;
-    window.PAYMONGO_ENABLED = <?= paymongoEnabled() ? 'true' : 'false' ?>;
     window.GCASH_REF_DIGITS = <?= (int) GCASH_REF_DIGITS ?>;
   </script>
   <script src="<?= APP_URL ?>/../assets/js/cart-drawer.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/cart-drawer.js') ?>"></script>

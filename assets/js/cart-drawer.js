@@ -31,8 +31,14 @@ gcashProofInput?.addEventListener("change", () => {
   const wrap = document.getElementById("paymentProofPreviewWrap");
   const image = document.getElementById("paymentProofPreview");
   const status = document.getElementById("paymentProofOcrStatus");
-  if (!file || !wrap || !image) { if (wrap) wrap.hidden = true; return; }
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 4 * 1024 * 1024) {
+  if (!file || !wrap || !image) {
+    if (wrap) wrap.hidden = true;
+    return;
+  }
+  if (
+    !/^image\/(jpeg|png|webp)$/.test(file.type) ||
+    file.size > 4 * 1024 * 1024
+  ) {
     gcashProofInput.value = "";
     wrap.hidden = true;
     showToast("warning", "Choose a JPG, PNG, or WebP screenshot under 4 MB.");
@@ -40,7 +46,9 @@ gcashProofInput?.addEventListener("change", () => {
   }
   image.src = URL.createObjectURL(file);
   wrap.hidden = false;
-  if (status) status.textContent = "Screenshot preview. The system will read the reference when you submit.";
+  if (status)
+    status.textContent =
+      "Screenshot preview. The system will read the reference when you submit.";
 });
 
 /* ── Toasts (replaces browser alert() for all inline feedback) ── */
@@ -209,10 +217,12 @@ function cartLineHtml(item, cart) {
     .reduce((sum, i) => sum + Number(i.qty || 0), 0);
   const atMax = cap !== null && productQty >= cap;
   const otherProductQty = productQty - Number(item.qty || 0);
-  const lineMax = cap === null ? "" : `max="${Math.max(1, cap - otherProductQty)}"`;
-  const editButton = typeof window.editCartItem === "function"
-    ? `<button type="button" class="cart-line-edit" aria-label="Edit ${name}" onclick="window.editCartItem('${id}')"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>Edit</span></button>`
-    : "";
+  const lineMax =
+    cap === null ? "" : `max="${Math.max(1, cap - otherProductQty)}"`;
+  const editButton =
+    typeof window.editCartItem === "function"
+      ? `<button type="button" class="cart-line-edit" aria-label="Edit ${name}" onclick="window.editCartItem('${id}')"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>Edit</span></button>`
+      : "";
 
   const imgSrc = cartItemImageSrc(item);
   const thumb = imgSrc
@@ -296,7 +306,10 @@ function renderCartSidebar(refreshSlots = true) {
   const discountRow = document.getElementById("cartLoyaltyDiscountRow");
   if (discountRow) {
     discountRow.hidden = redemption.discount <= 0;
-    if (discountRow.firstElementChild) discountRow.firstElementChild.textContent = redemption.productId ? `Reward · ${redemption.productName}` : "Points discount";
+    if (discountRow.firstElementChild)
+      discountRow.firstElementChild.textContent = redemption.productId
+        ? `Reward · ${redemption.productName}`
+        : "Points discount";
   }
   const discountEl = document.getElementById("cartLoyaltyDiscount");
   if (discountEl)
@@ -318,18 +331,33 @@ function updateLoyaltyRewardChoices(cart) {
   if (!select || !checkbox) return;
   const balance = Number(window.LOYALTY_BALANCE || 0);
   const previous = select.value;
-  const generalCheckbox = document.getElementById("redeemLoyaltyGeneralCheckbox");
-  const rules = window.LOYALTY_REDEMPTION_RULES || { points_step: 100, discount_amount: 10 };
-  const orderValue = cart.reduce((sum, item) => sum + Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1), 0);
-  const generalBlocks = Math.min(Math.floor(balance / Number(rules.points_step)), Math.floor((orderValue + 0.001) / Number(rules.discount_amount)));
-  if (generalCheckbox?.checked && generalBlocks < 1) generalCheckbox.checked = false;
+  const generalCheckbox = document.getElementById(
+    "redeemLoyaltyGeneralCheckbox",
+  );
+  const rules = window.LOYALTY_REDEMPTION_RULES || {
+    points_step: 100,
+    discount_amount: 10,
+  };
+  const orderValue = cart.reduce(
+    (sum, item) =>
+      sum + Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1),
+    0,
+  );
+  const generalBlocks = Math.min(
+    Math.floor(balance / Number(rules.points_step)),
+    Math.floor((orderValue + 0.001) / Number(rules.discount_amount)),
+  );
+  if (generalCheckbox?.checked && generalBlocks < 1)
+    generalCheckbox.checked = false;
   const allRewards = window.LOYALTY_PRODUCT_REWARDS || [];
   // Rewards whose drink is in the cart (at a price the discount fits within).
   const inCartRewards = allRewards.filter((reward) =>
     cart.some(
       (item) =>
-        Number(item.productId ?? item.product_id) === Number(reward.product_id) &&
-        Number(item.unit_price ?? item.price ?? 0) >= Number(reward.discount_amount),
+        Number(item.productId ?? item.product_id) ===
+          Number(reward.product_id) &&
+        Number(item.unit_price ?? item.price ?? 0) >=
+          Number(reward.discount_amount),
     ),
   );
   const choices = inCartRewards.filter(
@@ -347,24 +375,35 @@ function updateLoyaltyRewardChoices(cart) {
     option.textContent = reward.name;
     select.appendChild(option);
   });
-  if (choices.some((reward) => String(reward.product_id) === previous)) select.value = previous;
+  if (choices.some((reward) => String(reward.product_id) === previous))
+    select.value = previous;
   if (!choices.some((reward) => String(reward.product_id) === select.value)) {
     select.value = "";
     checkbox.checked = false;
   }
 
-  renderLoyaltyRewardList(inCartRewards, balance, checkbox.checked ? select.value : "");
+  renderLoyaltyRewardList(
+    inCartRewards,
+    balance,
+    checkbox.checked ? select.value : "",
+  );
 
   const hint = document.getElementById("loyaltyCartHint");
   if (hint) {
     if (!window.LOYALTY_READY) {
       hint.textContent = "Points are not available yet.";
     } else if (inCartRewards.length) {
-      hint.textContent = "Choose a general discount or one drink reward per order.";
+      hint.textContent =
+        "Choose a general discount or one drink reward per order.";
     } else {
-      const affordable = allRewards.filter((r) => balance >= Number(r.points_required));
+      const affordable = allRewards.filter(
+        (r) => balance >= Number(r.points_required),
+      );
       if (affordable.length) {
-        const names = affordable.slice(0, 2).map((r) => r.name).join(" or ");
+        const names = affordable
+          .slice(0, 2)
+          .map((r) => r.name)
+          .join(" or ");
         hint.textContent = `Add ${names} to your cart to use your points.`;
       } else if (allRewards.length) {
         const next = allRewards.reduce((a, b) =>
@@ -372,7 +411,8 @@ function updateLoyaltyRewardChoices(cart) {
         );
         hint.textContent = `${Number(next.points_required) - balance} more points to unlock ${next.name}.`;
       } else {
-        hint.textContent = "The general order discount is available when you have enough points. There are no drink rewards right now.";
+        hint.textContent =
+          "The general order discount is available when you have enough points. There are no drink rewards right now.";
       }
     }
   }
@@ -384,13 +424,28 @@ function renderLoyaltyRewardList(rewards, balance, selectedId) {
   const list = document.getElementById("loyaltyRewardList");
   if (!list) return;
   list.replaceChildren();
-  const generalCheckbox = document.getElementById("redeemLoyaltyGeneralCheckbox");
-  const rules = window.LOYALTY_REDEMPTION_RULES || { points_step: 100, discount_amount: 10 };
-  const orderValue = getCart().reduce((sum, item) => sum + Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1), 0);
-  const blocks = Math.min(Math.floor(balance / Number(rules.points_step)), Math.floor((orderValue + 0.001) / Number(rules.discount_amount)));
+  const generalCheckbox = document.getElementById(
+    "redeemLoyaltyGeneralCheckbox",
+  );
+  const rules = window.LOYALTY_REDEMPTION_RULES || {
+    points_step: 100,
+    discount_amount: 10,
+  };
+  const orderValue = getCart().reduce(
+    (sum, item) =>
+      sum + Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1),
+    0,
+  );
+  const blocks = Math.min(
+    Math.floor(balance / Number(rules.points_step)),
+    Math.floor((orderValue + 0.001) / Number(rules.discount_amount)),
+  );
   const general = document.createElement("button");
   general.type = "button";
-  general.className = "loyalty-reward-btn" + (generalCheckbox?.checked ? " is-selected" : "") + (blocks ? "" : " is-locked");
+  general.className =
+    "loyalty-reward-btn" +
+    (generalCheckbox?.checked ? " is-selected" : "") +
+    (blocks ? "" : " is-locked");
   general.disabled = blocks < 1;
   general.setAttribute("aria-pressed", String(!!generalCheckbox?.checked));
   const generalMain = document.createElement("span");
@@ -408,7 +463,11 @@ function renderLoyaltyRewardList(rewards, balance, selectedId) {
   generalMain.append(generalName, generalSub);
   const generalState = document.createElement("span");
   generalState.className = "loyalty-reward-state";
-  generalState.textContent = generalCheckbox?.checked ? "Applied ✓" : blocks ? "Use points" : `${Math.max(0, Number(rules.points_step) - balance)} more pts`;
+  generalState.textContent = generalCheckbox?.checked
+    ? "Applied ✓"
+    : blocks
+      ? "Use points"
+      : `${Math.max(0, Number(rules.points_step) - balance)} more pts`;
   general.append(generalMain, generalState);
   general.addEventListener("click", () => {
     const productCheckbox = document.getElementById("redeemLoyaltyCheckbox");
@@ -423,13 +482,17 @@ function renderLoyaltyRewardList(rewards, balance, selectedId) {
   rewards.forEach((reward) => {
     const points = Number(reward.points_required);
     const affordable = balance >= points;
-    const selected = affordable && String(reward.product_id) === String(selectedId);
-    const isFree = Number(reward.discount_amount) >= Number(reward.price) - 0.005;
+    const selected =
+      affordable && String(reward.product_id) === String(selectedId);
+    const isFree =
+      Number(reward.discount_amount) >= Number(reward.price) - 0.005;
 
     const button = document.createElement("button");
     button.type = "button";
     button.className =
-      "loyalty-reward-btn" + (selected ? " is-selected" : "") + (affordable ? "" : " is-locked");
+      "loyalty-reward-btn" +
+      (selected ? " is-selected" : "") +
+      (affordable ? "" : " is-locked");
     button.disabled = !affordable;
     button.setAttribute("aria-pressed", String(selected));
 
@@ -454,7 +517,9 @@ function renderLoyaltyRewardList(rewards, balance, selectedId) {
         : `${points - balance} more pts`;
 
     button.append(main, state);
-    button.addEventListener("click", () => selectLoyaltyReward(reward.product_id, selected));
+    button.addEventListener("click", () =>
+      selectLoyaltyReward(reward.product_id, selected),
+    );
     list.appendChild(button);
   });
 }
@@ -469,7 +534,9 @@ function selectLoyaltyReward(productId, alreadySelected) {
   } else {
     select.value = String(productId);
     checkbox.checked = true;
-    const generalCheckbox = document.getElementById("redeemLoyaltyGeneralCheckbox");
+    const generalCheckbox = document.getElementById(
+      "redeemLoyaltyGeneralCheckbox",
+    );
     if (generalCheckbox) generalCheckbox.checked = false;
   }
   renderCartSidebar(false);
@@ -477,21 +544,51 @@ function selectLoyaltyReward(productId, alreadySelected) {
 
 function getCartLoyaltyRedemption(cart = getCart()) {
   const checkbox = document.getElementById("redeemLoyaltyCheckbox");
-  const generalCheckbox = document.getElementById("redeemLoyaltyGeneralCheckbox");
+  const generalCheckbox = document.getElementById(
+    "redeemLoyaltyGeneralCheckbox",
+  );
   if (generalCheckbox?.checked) {
-    const rules = window.LOYALTY_REDEMPTION_RULES || { points_step: 100, discount_amount: 10 };
+    const rules = window.LOYALTY_REDEMPTION_RULES || {
+      points_step: 100,
+      discount_amount: 10,
+    };
     const balance = Number(window.LOYALTY_BALANCE || 0);
-    const total = cart.reduce((sum, item) => sum + Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1), 0);
-    const blocks = Math.min(Math.floor(balance / Number(rules.points_step)), Math.floor((total + 0.001) / Number(rules.discount_amount)));
-    return { points: blocks * Number(rules.points_step), discount: blocks * Number(rules.discount_amount), productId: 0, productName: "General order discount" };
+    const total = cart.reduce(
+      (sum, item) =>
+        sum +
+        Number(item.unit_price ?? item.price ?? 0) * Number(item.qty || 1),
+      0,
+    );
+    const blocks = Math.min(
+      Math.floor(balance / Number(rules.points_step)),
+      Math.floor((total + 0.001) / Number(rules.discount_amount)),
+    );
+    return {
+      points: blocks * Number(rules.points_step),
+      discount: blocks * Number(rules.discount_amount),
+      productId: 0,
+      productName: "General order discount",
+    };
   }
-  const productId = Number(document.getElementById("loyaltyRewardProduct")?.value || 0);
-  if (!checkbox?.checked || !productId) return { points: 0, discount: 0, productId: 0 };
+  const productId = Number(
+    document.getElementById("loyaltyRewardProduct")?.value || 0,
+  );
+  if (!checkbox?.checked || !productId)
+    return { points: 0, discount: 0, productId: 0 };
   const reward = (window.LOYALTY_PRODUCT_REWARDS || []).find(
     (item) => Number(item.product_id) === productId,
   );
-  const inCart = cart.some((item) => Number(item.productId ?? item.product_id) === productId && Number(item.unit_price ?? item.price ?? 0) >= Number(reward?.discount_amount || 0));
-  if (!reward || !inCart || Number(window.LOYALTY_BALANCE || 0) < Number(reward.points_required)) {
+  const inCart = cart.some(
+    (item) =>
+      Number(item.productId ?? item.product_id) === productId &&
+      Number(item.unit_price ?? item.price ?? 0) >=
+        Number(reward?.discount_amount || 0),
+  );
+  if (
+    !reward ||
+    !inCart ||
+    Number(window.LOYALTY_BALANCE || 0) < Number(reward.points_required)
+  ) {
     return { points: 0, discount: 0, productId: 0 };
   }
   return {
@@ -543,7 +640,8 @@ function cartSetQty(lineId, value) {
     .filter((i) => i !== item && Number(i.productId) === Number(item.productId))
     .reduce((sum, i) => sum + Number(i.qty || 0), 0);
   const cap = cartStockCap(cart, item.productId);
-  const maxQty = cap === null ? requestedQty : Math.max(1, cap - otherProductQty);
+  const maxQty =
+    cap === null ? requestedQty : Math.max(1, cap - otherProductQty);
   item.qty = Math.min(requestedQty, maxQty);
   if (item.qty < requestedQty) {
     showToast("warning", `Quantity limit reached for ${item.name}.`);
@@ -611,7 +709,8 @@ function todayInManila() {
 /* What (if anything) is stopping the customer from continuing? */
 function getCheckoutBlocker() {
   if (getCart().length === 0) return "Add an item to continue.";
-  if (window.ONLINE_ORDERING_ENABLED === false) return "Online ordering is temporarily paused.";
+  if (window.ONLINE_ORDERING_ENABLED === false)
+    return "Online ordering is temporarily paused.";
   const timeEl = document.getElementById("pickupTime");
   if (!timeEl?.value || timeEl.options[timeEl.selectedIndex]?.disabled) {
     return "Choose a pickup time to continue.";
@@ -645,14 +744,20 @@ function loadPickupSlots() {
   if (!timeEl) return;
   if (window.ONLINE_ORDERING_ENABLED === false) {
     timeEl.innerHTML = '<option value="">Online ordering is paused</option>';
-    if (messageEl) messageEl.textContent = "The shop is temporarily not accepting online orders.";
+    if (messageEl)
+      messageEl.textContent =
+        "The shop is temporarily not accepting online orders.";
     pickupSlotsLoading = false;
     updateProceedButton();
     return;
   }
   const previousValue = timeEl.value;
-  const cartQuantity = getCart().reduce((sum, item) => sum + Number(item.qty || 0), 0);
-  const asapAllowed = cartQuantity <= (Number(window.ASAP_ORDER_QUANTITY_LIMIT) || 10);
+  const cartQuantity = getCart().reduce(
+    (sum, item) => sum + Number(item.qty || 0),
+    0,
+  );
+  const asapAllowed =
+    cartQuantity <= (Number(window.ASAP_ORDER_QUANTITY_LIMIT) || 10);
   // Until the customer picks something themselves, keep defaulting to ASAP
   // (or the first open time when ASAP is not offered).
   const useDefaultChoice = !pickupTimeManuallySelected;
@@ -817,30 +922,40 @@ function proceedToPayment() {
   const previewWrap = document.getElementById("paymentProofPreviewWrap");
   if (previewWrap) previewWrap.hidden = true;
   const free = cartTotalAfterPoints(cart) <= 0;
-  configurePaymentModal(
-    free ? "free" : window.PAYMONGO_ENABLED ? "gateway" : "manual",
-  );
+  configurePaymentModal(free ? "free" : "manual");
   const paymentStep = document.getElementById("paymentModal");
   paymentStep.hidden = false;
   if (window.CHECKOUT_PAGE) {
     document.body.classList.add("checkout-payment-active");
-    document.getElementById("checkoutProgressOrder")?.classList.remove("is-active");
-    document.getElementById("checkoutProgressOrder")?.removeAttribute("aria-current");
-    document.getElementById("checkoutProgressPayment")?.classList.add("is-active");
-    document.getElementById("checkoutProgressPayment")?.setAttribute("aria-current", "step");
+    document
+      .getElementById("checkoutProgressOrder")
+      ?.classList.remove("is-active");
+    document
+      .getElementById("checkoutProgressOrder")
+      ?.removeAttribute("aria-current");
+    document
+      .getElementById("checkoutProgressPayment")
+      ?.classList.add("is-active");
+    document
+      .getElementById("checkoutProgressPayment")
+      ?.setAttribute("aria-current", "step");
     paymentStep.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
 function cartTotalAfterPoints(cart = getCart()) {
-  const subtotal = cart.reduce((sum, item) => sum + item.unit_price * item.qty, 0);
-  return Math.round((subtotal - getCartLoyaltyRedemption(cart).discount) * 100) / 100;
+  const subtotal = cart.reduce(
+    (sum, item) => sum + item.unit_price * item.qty,
+    0,
+  );
+  return (
+    Math.round((subtotal - getCartLoyaltyRedemption(cart).discount) * 100) / 100
+  );
 }
 
-// The payment step has three shapes, and the same modal is reused between them
+// The payment step has two shapes, and the same modal is reused between them
 // (a customer can edit the cart and come back):
 //   free    - points cover everything: nothing to pay, no GCash details
-//   gateway - online GCash through PayMongo: no manual reference number
 //   manual  - send money and upload a screenshot for automatic reference reading
 function configurePaymentModal(mode) {
   const modal = document.getElementById("paymentModal");
@@ -873,19 +988,12 @@ function configurePaymentModal(mode) {
 
   if (mode === "free") {
     if (heading) heading.textContent = "Place your order";
-    if (sub) sub.textContent = "Your points cover this order, so there's nothing to pay.";
+    if (sub)
+      sub.textContent =
+        "Your points cover this order, so there's nothing to pay.";
     if (btn) {
       btn.disabled = false;
       btn.textContent = "Place order";
-    }
-  } else if (mode === "gateway") {
-    if (heading) heading.textContent = defaults.heading;
-    if (sub)
-      sub.textContent =
-        "You'll be taken to GCash's secure payment page to pay for this order.";
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Pay with GCash";
     }
   } else {
     if (heading) heading.textContent = defaults.heading;
@@ -902,11 +1010,21 @@ function closePaymentModal() {
   paymentStep.hidden = true;
   if (window.CHECKOUT_PAGE) {
     document.body.classList.remove("checkout-payment-active");
-    document.getElementById("checkoutProgressPayment")?.classList.remove("is-active");
-    document.getElementById("checkoutProgressPayment")?.removeAttribute("aria-current");
-    document.getElementById("checkoutProgressOrder")?.classList.add("is-active");
-    document.getElementById("checkoutProgressOrder")?.setAttribute("aria-current", "step");
-    document.getElementById("proceedPaymentButton")?.focus({ preventScroll: true });
+    document
+      .getElementById("checkoutProgressPayment")
+      ?.classList.remove("is-active");
+    document
+      .getElementById("checkoutProgressPayment")
+      ?.removeAttribute("aria-current");
+    document
+      .getElementById("checkoutProgressOrder")
+      ?.classList.add("is-active");
+    document
+      .getElementById("checkoutProgressOrder")
+      ?.setAttribute("aria-current", "step");
+    document
+      .getElementById("proceedPaymentButton")
+      ?.focus({ preventScroll: true });
   }
 }
 
@@ -924,11 +1042,14 @@ function submitOrder() {
   // Manual GCash attaches a transaction screenshot. The server reads its
   // reference number; customers cannot enter or override that value.
   const isFree = cartTotalAfterPoints(cart) <= 0;
-  const useGateway = !!window.PAYMONGO_ENABLED && !isFree;
-  const proofFile = document.getElementById("paymentProofFile")?.files?.[0] || null;
-  if (!useGateway && !isFree) {
+  const proofFile =
+    document.getElementById("paymentProofFile")?.files?.[0] || null;
+  if (!isFree) {
     if (!proofFile) {
-      showToast("warning", "Please upload your successful GCash transaction screenshot.");
+      showToast(
+        "warning",
+        "Please upload your successful GCash transaction screenshot.",
+      );
       return;
     }
   }
@@ -939,21 +1060,26 @@ function submitOrder() {
   const placeBtn = document.getElementById("submitPaymentButton");
   const payload = {
     items: cart,
-    pay_via: useGateway ? "paymongo" : "manual",
     notes: document.getElementById("cartNotes").value.trim(),
     delivery_location:
       document.getElementById("deliveryLocation")?.value.trim() || "",
     pickup_date: pickupDate,
     pickup_time: pickupTimeEl.value,
-    redeem_points: !!document.getElementById("redeemLoyaltyCheckbox")?.checked || !!document.getElementById("redeemLoyaltyGeneralCheckbox")?.checked,
+    redeem_points:
+      !!document.getElementById("redeemLoyaltyCheckbox")?.checked ||
+      !!document.getElementById("redeemLoyaltyGeneralCheckbox")?.checked,
     redeem_product_id: getCartLoyaltyRedemption(cart).productId,
-    redeem_general_points: document.getElementById("redeemLoyaltyGeneralCheckbox")?.checked ? getCartLoyaltyRedemption(cart).points : 0,
+    redeem_general_points: document.getElementById(
+      "redeemLoyaltyGeneralCheckbox",
+    )?.checked
+      ? getCartLoyaltyRedemption(cart).points
+      : 0,
   };
   placeBtn.disabled = true;
   placeBtn.textContent = "Submitting…";
   const headers = { "X-CSRF-Token": CSRF_TOKEN };
   let requestBody = JSON.stringify(payload);
-  if (!useGateway && !isFree) {
+  if (!isFree) {
     const formData = new FormData();
     formData.append("payload", JSON.stringify(payload));
     formData.append("payment_proof", proofFile);
@@ -968,49 +1094,54 @@ function submitOrder() {
       body: requestBody,
     }).then((r) =>
       r.json().then((res) => {
-        if (r.status >= 500) throw new Error(res.message || "Checkout response failed.");
+        if (r.status >= 500)
+          throw new Error(res.message || "Checkout response failed.");
         return res;
       }),
     );
 
   const handleCheckoutResponse = (res) => {
-      if (res.ok && res.redirect_url) {
-        // The order is saved. Empty the cart before leaving checkout so Back
-        // cannot accidentally invite a second order with the same receipt.
-        saveCart([]);
-        const redeemBox = document.getElementById("redeemLoyaltyCheckbox");
-        if (redeemBox) redeemBox.checked = false;
-        const generalBox = document.getElementById("redeemLoyaltyGeneralCheckbox");
-        if (generalBox) generalBox.checked = false;
-        const rewardPick = document.getElementById("loyaltyRewardProduct");
-        if (rewardPick) rewardPick.value = "";
-        window.location.href = res.redirect_url;
-        return;
-      }
-      if (res.ok) {
-        saveCart([]);
-        const redeemCheckbox = document.getElementById("redeemLoyaltyCheckbox");
-        if (redeemCheckbox) redeemCheckbox.checked = false;
-        const generalCheckbox = document.getElementById("redeemLoyaltyGeneralCheckbox");
-        if (generalCheckbox) generalCheckbox.checked = false;
-        const rewardSelect = document.getElementById("loyaltyRewardProduct");
-        if (rewardSelect) rewardSelect.value = "";
-        if (Number.isFinite(Number(res.loyalty_balance)))
-          window.LOYALTY_BALANCE = Number(res.loyalty_balance);
-        const loyaltyHint = document.getElementById("loyaltyCartHint");
-        if (loyaltyHint)
-          loyaltyHint.textContent = `${window.LOYALTY_BALANCE || 0} points available · choose a discount or drink reward`;
+    if (res.ok && res.redirect_url) {
+      // The order is saved. Empty the cart before leaving checkout so Back
+      // cannot accidentally invite a second order with the same receipt.
+      saveCart([]);
+      const redeemBox = document.getElementById("redeemLoyaltyCheckbox");
+      if (redeemBox) redeemBox.checked = false;
+      const generalBox = document.getElementById(
+        "redeemLoyaltyGeneralCheckbox",
+      );
+      if (generalBox) generalBox.checked = false;
+      const rewardPick = document.getElementById("loyaltyRewardProduct");
+      if (rewardPick) rewardPick.value = "";
+      window.location.href = res.redirect_url;
+      return;
+    }
+    if (res.ok) {
+      saveCart([]);
+      const redeemCheckbox = document.getElementById("redeemLoyaltyCheckbox");
+      if (redeemCheckbox) redeemCheckbox.checked = false;
+      const generalCheckbox = document.getElementById(
+        "redeemLoyaltyGeneralCheckbox",
+      );
+      if (generalCheckbox) generalCheckbox.checked = false;
+      const rewardSelect = document.getElementById("loyaltyRewardProduct");
+      if (rewardSelect) rewardSelect.value = "";
+      if (Number.isFinite(Number(res.loyalty_balance)))
+        window.LOYALTY_BALANCE = Number(res.loyalty_balance);
+      const loyaltyHint = document.getElementById("loyaltyCartHint");
+      if (loyaltyHint)
+        loyaltyHint.textContent = `${window.LOYALTY_BALANCE || 0} points available · choose a discount or drink reward`;
+      closePaymentModal();
+      closeCart();
+      openConfirmModal(res, { pickupLabel, pickupDate });
+      if (typeof onOrderPlaced === "function") onOrderPlaced(res);
+    } else {
+      if (["slot_unavailable", "slot_full", "closed"].includes(res.reason)) {
         closePaymentModal();
-        closeCart();
-        openConfirmModal(res, { pickupLabel, pickupDate });
-        if (typeof onOrderPlaced === "function") onOrderPlaced(res);
-      } else {
-        if (["slot_unavailable", "slot_full", "closed"].includes(res.reason)) {
-          closePaymentModal();
-          loadPickupSlots();
-        }
-        showToast("error", res.message || "Something went wrong.");
+        loadPickupSlots();
       }
+      showToast("error", res.message || "Something went wrong.");
+    }
   };
 
   submitCheckoutRequest()
@@ -1019,7 +1150,7 @@ function submitOrder() {
       // A request can reach the server and create an order while its response
       // is lost. Retrying manual GCash is safe because the server recognizes
       // this customer's already-used receipt and returns that existing order.
-      if (!useGateway && !isFree) {
+      if (!isFree) {
         try {
           handleCheckoutResponse(await submitCheckoutRequest());
           return;
@@ -1035,11 +1166,7 @@ function submitOrder() {
     })
     .finally(() => {
       placeBtn.disabled = false;
-      placeBtn.textContent = isFree
-        ? "Place order"
-        : window.PAYMONGO_ENABLED
-          ? "Pay with GCash"
-          : "Submit order";
+      placeBtn.textContent = isFree ? "Place order" : "Submit order";
     });
 }
 
@@ -1054,7 +1181,9 @@ function openConfirmModal(res, meta) {
   document.getElementById("confPayment").textContent = res.free_order
     ? "Paid with points"
     : "GCash — pending verification";
-  const confirmSubheading = document.querySelector("#confirmModal .confirm-subheading");
+  const confirmSubheading = document.querySelector(
+    "#confirmModal .confirm-subheading",
+  );
   if (confirmSubheading) {
     confirmSubheading.textContent = res.payment_proof_submitted
       ? "Your transaction screenshot was submitted. The cashier will verify the payment before preparing your order. You can track it under My Orders."

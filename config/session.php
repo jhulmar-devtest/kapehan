@@ -17,7 +17,7 @@
 ini_set('session.cookie_httponly', 1);
 
 // SameSite=Lax allows the session cookie on top-level return navigations
-// from payment providers such as PayMongo, while withholding it on most
+// from external payment providers, while withholding it on most
 // cross-site subrequests. State-changing forms and APIs still require CSRF
 // tokens (see includes/csrf.php).
 ini_set('session.cookie_samesite', 'Lax');

@@ -2,19 +2,11 @@
 require_once __DIR__ . '/../../config/init.php';
 require_once __DIR__ . '/../../includes/inventory.php';
 require_once __DIR__ . '/../../includes/loyalty.php';
-require_once __DIR__ . '/../../includes/paymongo.php';
 require_once __DIR__ . '/../../includes/order-pricing.php';
 require_once __DIR__ . '/../../includes/manual-gcash.php';
 requireRole(ROLE_CASHIER);
 $db = Database::getInstance();
 $currentUser = currentUserId();
-
-// Cancel online orders that were never paid, so they stop holding stock/slots.
-try {
-  paymongoExpireStaleOrders($db);
-} catch (Throwable $e) {
-  error_log('PayMongo cleanup failed: ' . $e->getMessage());
-}
 
 // Clear expired locks on page load (but not for orders in "preparing" status)
 $db->query(
@@ -60,7 +52,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
   $allowed = [STATUS_PREPARING, STATUS_READY, STATUS_CANCELLED];
 
   // Check if order is locked by another cashier (unless cancelling)
-  $gatewayPaidAtCancel = false;
   if ($status !== STATUS_CANCELLED) {
     $lock = $db->prepare(
       "SELECT locked_by, lock_expire_at, status, c.full_name AS locked_by_name
@@ -85,10 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
   }
 
   if (in_array($status, $allowed, true)) {
-    // Cancelling an order that is still waiting on an online payment: close
-    // the customer's PayMongo page first, otherwise they could still pay for
-    // an order that no longer exists. (A network call, so it happens before
-    // the transaction below, never while a row is locked.)
+    // Confirm that the order can still be cancelled before changing it.
     if ($status === STATUS_CANCELLED) {
       $cancelEligibility = $db->prepare("SELECT o.status,
           EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted
@@ -98,14 +86,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
       if (!$eligibility || $eligibility['status'] !== STATUS_PENDING || !empty($eligibility['inventory_deducted'])) {
         flash('global', 'This order can no longer be cancelled because preparation has started or its ingredients have already been deducted.', 'warning');
         redirect(APP_URL . '/cashier/preorders.php');
-      }
-      $closed = paymongoCloseOrderPaymentPage($db, $oid);
-      if ($closed === 'error') {
-        flash('global', "Could not close the customer's online payment page right now. Please try again in a moment.", 'error');
-        redirect(APP_URL . '/cashier/preorders.php');
-      }
-      if ($closed === 'paid') {
-        $gatewayPaidAtCancel = true;
       }
     }
 
@@ -160,7 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
         }
       }
 
-      // Online (PayMongo) orders must be paid before they can move forward.
+      // Orders must be paid before they can move forward.
       if ($status !== STATUS_CANCELLED) {
         if ($paymentRow && $paymentRow['payment_status'] !== PAY_STATUS_PAID) {
           throw new RuntimeException('This order is still waiting for the customer to finish paying online.');
@@ -179,11 +159,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'], $_PO
       if ($status === STATUS_CANCELLED) {
         if ($paymentRow && $paymentRow['payment_status'] === PAY_STATUS_PENDING) {
           // Cashier cancellation closes a pending payment record for either
-          // manual GCash or PayMongo. Failed references can then be reused.
+          // manual GCash. Failed references can then be reused.
           $db->prepare('UPDATE payments SET payment_status = ? WHERE order_id = ? AND payment_status = ?')
             ->execute([PAY_STATUS_FAILED, $oid, PAY_STATUS_PENDING]);
         }
-        if ($paymentRow && (float) $paymentRow['amount_paid'] > 0 && ($paymentRow['payment_status'] === PAY_STATUS_PAID || $gatewayPaidAtCancel)) {
+        if ($paymentRow && (float) $paymentRow['amount_paid'] > 0 && $paymentRow['payment_status'] === PAY_STATUS_PAID) {
           $db->prepare(
             "INSERT INTO order_cancellation_requests (order_id, requester_role, requester_id, reason, status, handled_by_cashier_id, handled_at)
              VALUES (?, 'cashier', ?, 'Cashier cancelled a paid order; refund review required.', 'refund_required', ?, NOW())
@@ -288,24 +268,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resolve_cancellation'
     redirect(APP_URL . '/cashier/preorders.php');
   }
 
-  // For a PayMongo order, close its hosted page before cancelling it. If the
-  // gateway reports a completed payment, send it through the refund queue.
-  $gatewayPaid = false;
-  if ($decision === 'unpaid') {
-    $gw = $db->prepare('SELECT gateway, payment_status FROM payments WHERE order_id = ? LIMIT 1');
-    $gw->execute([$oid]);
-    $gwRow = $gw->fetch(PDO::FETCH_ASSOC);
-    if ($gwRow && $gwRow['gateway'] === 'paymongo' && $gwRow['payment_status'] === PAY_STATUS_PENDING) {
-      $closed = paymongoCloseOrderPaymentPage($db, $oid);
-      if ($closed === 'error') {
-        flash('global', 'Could not close the customer payment page. Please try again.', 'error');
-        redirect(APP_URL . '/cashier/preorders.php');
-      }
-      if ($closed === 'paid') $gatewayPaid = true;
-    }
-  }
-  if ($gatewayPaid) $decision = 'refund';
-
   try {
     $db->beginTransaction();
     $orderStmt = $db->prepare("SELECT id, status FROM orders WHERE id = ? AND order_type = 'pre-order' FOR UPDATE");
@@ -354,11 +316,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resolve_cancellation'
     } else {
       if (!$paymentRow) throw new RuntimeException('No payment record exists for this order. Ask an admin to review it.');
       if ($paymentRow['gateway'] === 'paymongo' && $paymentRow['payment_status'] !== PAY_STATUS_PAID) {
-        throw new RuntimeException('PayMongo has not confirmed this payment. Do not mark it received manually.');
+        throw new RuntimeException('This legacy online payment has not been confirmed. Do not mark it received manually; ask an admin to review it.');
       }
       if (!$paymentRow || $paymentRow['payment_status'] !== PAY_STATUS_PAID) {
-        // The cashier has confirmed money arrived (or PayMongo reconciliation
-        // found it), so record that before routing the refund to an admin.
+        // The cashier has confirmed money arrived, so record that before routing the refund to an admin.
         $db->prepare('UPDATE payments SET payment_status = ?, paid_at = COALESCE(paid_at, NOW()) WHERE order_id = ?')
           ->execute([PAY_STATUS_PAID, $oid]);
       }
@@ -1237,7 +1198,7 @@ layoutHeader('Pre-orders', '');
 <div class="alert alert-info mb-5" style="margin-bottom:var(--space-5)">
   <i class="fa-solid fa-circle-info"></i>
   <div>
-    <strong>How to verify payment:</strong> Orders marked <em>Paid online</em> were confirmed automatically by PayMongo. For manual GCash payments, check the reference and amount in the shop's <strong>GCash transaction history</strong>, then use <em>Verify Payment</em> before starting preparation. A customer screenshot alone is not confirmation. If a cancellation is requested, check the account first; if money arrived, send the request to the admin refund queue.
+    <strong>How to verify payment:</strong> For manual GCash payments, check the reference and amount in the shop's <strong>GCash transaction history</strong>, then use <em>Verify Payment</em> before starting preparation. A customer screenshot alone is not confirmation. If a cancellation is requested, check the account first; if money arrived, send the request to the admin refund queue. Older online-payment records need admin review.
     At pickup, scan the customer's order QR, review the matched order, then confirm the handover.
   </div>
 </div>
@@ -1373,7 +1334,7 @@ layoutHeader('Pre-orders', '');
                 <?php if (!empty($o['reference_number'])): ?>
                   <div class="ref-number"><?= e($o['reference_number']) ?></div>
                 <?php else: ?>
-                  <div class="ref-missing"><?= ($o['gateway'] ?? '') === 'paymongo' ? 'Awaiting online payment&hellip;' : 'No reference number' ?></div>
+                  <div class="ref-missing"><?= ($o['gateway'] ?? '') === 'paymongo' ? 'Legacy online payment · no GCash reference' : 'No reference number' ?></div>
                 <?php endif; ?>
                 <?php if (!empty($o['recipient_number'])): ?>
                   <div class="ref-label" style="margin-top:8px">Paid to</div>
@@ -1414,7 +1375,7 @@ layoutHeader('Pre-orders', '');
             <?php elseif ($isGateway): ?>
               <div class="verify-notice">
                 <i class="fa-solid fa-hourglass-half"></i>
-                <div><strong>Waiting for payment:</strong> The customer has not finished paying online yet. You can start this order once it shows as paid.</div>
+                <div><strong>Legacy online payment pending:</strong> Ask an admin to review this older payment record before taking action.</div>
               </div>
             <?php else: ?>
               <div class="verify-notice">

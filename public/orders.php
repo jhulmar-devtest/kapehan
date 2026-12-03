@@ -11,7 +11,6 @@
 // ============================================================
 
 require_once __DIR__ . '/../config/init.php';
-require_once __DIR__ . '/../includes/paymongo.php';
 require_once __DIR__ . '/../includes/refund-qr.php';
 requireRole(ROLE_STUDENT, ROLE_FACULTY);
 
@@ -371,23 +370,6 @@ $stmt = $db->prepare(
 );
 $stmt->execute($params);
 $orders = $stmt->fetchAll();
-
-// An online order still showing "unpaid" may simply be waiting on a webhook
-// that never arrived. Ask PayMongo (throttled, newest few only) so a customer
-// who really paid sees it here.
-$reconcileBudget = 3;
-foreach ($orders as &$orderRow) {
-  if (
-    $reconcileBudget > 0 && ($orderRow['gateway'] ?? '') === 'paymongo'
-    && $orderRow['payment_status'] === PAY_STATUS_PENDING && $orderRow['status'] === STATUS_PENDING
-  ) {
-    $reconcileBudget--;
-    if (paymongoReconcileThrottled($db, (int) $orderRow['id'], 15) === 'paid') {
-      $orderRow['payment_status'] = PAY_STATUS_PAID;
-    }
-  }
-}
-unset($orderRow);
 
 function statusGroupOf(string $status): string
 {
@@ -1125,24 +1107,23 @@ function renderOrderTimeline(string $status): string
           </div>
           <?php else: foreach ($orders as $o):
             $group = statusGroupOf($o['status']);
-            $awaitingPayment = ($o['gateway'] ?? '') === 'paymongo'
+            $legacyGatewayPending = ($o['gateway'] ?? '') === 'paymongo'
               && $o['payment_status'] === PAY_STATUS_PENDING
               && $o['status'] === STATUS_PENDING;
             $manualPaymentPending = ($o['gateway'] ?? '') !== 'paymongo'
               && strtolower((string) ($o['payment_method'] ?? '')) === 'gcash'
               && $o['payment_status'] === PAY_STATUS_PENDING
               && $o['status'] === STATUS_PENDING;
-            $payUrl = APP_URL . '/payment-return.php?order=' . urlencode($o['order_number']);
           ?>
-            <div class="order-row" data-order-id="<?= $o['id'] ?>" data-order-number="<?= e($o['order_number']) ?>" data-status="<?= e($o['status']) ?>" data-cancellation-status="<?= e($o['cancellation_request_status'] ?? '') ?>" data-payment-gateway="<?= e($o['gateway'] ?? '') ?>" data-manual-gcash-refund="<?= strtolower(trim((string) ($o['payment_method'] ?? ''))) === 'gcash' && ($o['gateway'] ?? '') !== 'paymongo' ? '1' : '0' ?>">
+            <div class="order-row" data-order-id="<?= $o['id'] ?>" data-order-number="<?= e($o['order_number']) ?>" data-status="<?= e($o['status']) ?>" data-cancellation-status="<?= e($o['cancellation_request_status'] ?? '') ?>" data-manual-gcash-refund="<?= strtolower(trim((string) ($o['payment_method'] ?? ''))) === 'gcash' && ($o['gateway'] ?? '') !== 'paymongo' ? '1' : '0' ?>">
               <div class="order-row-top">
                 <div class="order-icon"><i class="fa-solid fa-mug-hot"></i></div>
                 <div class="order-main">
                   <div class="order-title"><?= e($o['order_number']) ?></div>
                   <div class="order-meta">Pickup &middot; <?= (int) $o['item_count'] ?> item<?= (int) $o['item_count'] !== 1 ? 's' : '' ?></div>
-                  <?php if ($awaitingPayment): ?>
+                  <?php if ($legacyGatewayPending): ?>
                     <div class="order-date" data-pay-note style="color:var(--warn, #a45a24);font-weight:600">
-                      Awaiting payment &middot; released after <?= (int) PAYMONGO_UNPAID_ORDER_MINUTES ?> min if unpaid
+                      Legacy online payment still pending · contact the café before placing another order
                     </div>
                   <?php endif; ?>
                   <?php if ($manualPaymentPending): ?>
@@ -1189,13 +1170,7 @@ function renderOrderTimeline(string $status): string
                         <i class="fa-solid fa-qrcode"></i> Show QR to Claim
                       </button>
                     <?php endif; ?>
-                    <?php if ($awaitingPayment): ?>
-                      <a class="btn btn-sm btn-primary" data-pay-actions href="<?= e($payUrl) ?>&amp;resume=1">
-                        <i class="fa-solid fa-mobile-screen-button"></i> Complete Payment
-                      </a>
-                      <a class="btn btn-sm btn-outline" data-pay-actions href="<?= e($payUrl) ?>&amp;cancelled=1">Cancel</a>
-                    <?php endif; ?>
-                    <?php if ($o['status'] === STATUS_PENDING && empty($o['inventory_deducted']) && in_array($o['order_type'], [ORDER_PREORDER, 'pre-order'], true) && !$awaitingPayment && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required', 'cancelled_unpaid', 'refunded'], true)): ?>
+                    <?php if ($o['status'] === STATUS_PENDING && empty($o['inventory_deducted']) && in_array($o['order_type'], [ORDER_PREORDER, 'pre-order'], true) && !in_array(($o['cancellation_request_status'] ?? ''), ['pending', 'refund_required', 'cancelled_unpaid', 'refunded'], true)): ?>
                       <button type="button" class="btn btn-sm btn-outline order-cancel-trigger" data-cancel-action onclick="openCancelRequestModal(<?= (int) $o['id'] ?>, '<?= e($o['order_number']) ?>')">
                         <i class="fa-solid fa-ban"></i> Request cancellation
                       </button>
@@ -1331,12 +1306,9 @@ function renderOrderTimeline(string $status): string
       const orderRow = document.querySelector(`.order-row[data-order-id="${orderId}"]`);
       const refundFields = document.getElementById('cancelRefundFields');
       const needsRefundDetails = orderRow?.dataset.manualGcashRefund === '1';
-      const isPayMongo = orderRow?.dataset.paymentGateway === 'paymongo';
       refundFields.hidden = !needsRefundDetails;
       document.getElementById('cancelRequestCopy').textContent = needsRefundDetails ?
         'The cashier will review your request before preparation. If a refund is due for this manual GCash payment, the shop will use the details below. Refunds are not automatic.' :
-        isPayMongo ?
-        'The cashier will review your request before preparation. Any eligible refund will be handled through PayMongo; no GCash destination details are needed here.' :
         'The cashier will review your request before preparation. If a refund is due, the shop will contact you about the next steps.';
       document.getElementById('cancelRefundGcashName').required = needsRefundDetails;
       document.getElementById('cancelRefundGcashNumber').required = needsRefundDetails;
@@ -1513,7 +1485,8 @@ function renderOrderTimeline(string $status): string
           document.getElementById('rateItems').hidden = false;
         })
         .catch(() => {
-          /* item ratings are optional */ });
+          /* item ratings are optional */
+        });
     }
 
     document.getElementById('rateForm').addEventListener('submit', e => {
@@ -1545,9 +1518,7 @@ function renderOrderTimeline(string $status): string
       }).join('') + '</div>';
     }
 
-    document.querySelectorAll('.order-row').forEach(r => {
-      if (r.querySelector('[data-pay-actions]')) r.dataset.hadPayButtons = '1';
-    });
+    document.querySelectorAll('.order-row').forEach(r => {});
 
     function pollOrderStatuses() {
       const rows = Array.from(document.querySelectorAll('.order-row[data-status]')).filter(r => ['pending', 'preparing', 'ready'].includes(r.dataset.status));
@@ -1565,28 +1536,6 @@ function renderOrderTimeline(string $status): string
             const row = document.querySelector(`.order-row[data-order-id="${o.id}"]`);
             if (!row) return;
 
-            // Payment settled (or the order moved on): the pay/cancel buttons no longer apply.
-            if (o.awaiting_payment === false) {
-              row.querySelectorAll('[data-pay-actions], [data-pay-note]').forEach(el => el.remove());
-              if (!row.dataset.paidNotified && row.dataset.hadPayButtons === '1') {
-                row.dataset.paidNotified = '1';
-                if (o.status !== 'cancelled' && o.status !== 'no_show') {
-                  showToast('success', `Payment received for ${row.dataset.orderNumber}.`, 6000);
-                }
-              }
-              if (o.status === 'pending' && !o.inventory_deducted && !['pending', 'refund_required', 'cancelled_unpaid', 'refunded'].includes(row.dataset.cancellationStatus)) {
-                const actions = row.querySelector('[data-order-actions]');
-                if (actions && !actions.querySelector('[data-cancel-action]')) {
-                  const cancelButton = document.createElement('button');
-                  cancelButton.type = 'button';
-                  cancelButton.className = 'btn btn-sm btn-outline order-cancel-trigger';
-                  cancelButton.setAttribute('data-cancel-action', '');
-                  cancelButton.innerHTML = '<i class="fa-solid fa-ban"></i> Request cancellation';
-                  cancelButton.onclick = () => openCancelRequestModal(o.id, row.dataset.orderNumber);
-                  actions.appendChild(cancelButton);
-                }
-              }
-            }
             if (o.inventory_deducted) {
               row.querySelectorAll('[data-cancel-action]').forEach(el => el.remove());
               const actions = row.querySelector('[data-order-actions]');

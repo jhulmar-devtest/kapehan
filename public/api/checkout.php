@@ -71,14 +71,6 @@ if (!onlineOrderingEnabled()) {
   exit;
 }
 
-require_once __DIR__ . '/../../includes/paymongo.php';
-// Free up pickup slots / ingredients held by online orders that were never paid.
-try {
-  paymongoExpireStaleOrders($db);
-} catch (Throwable $e) {
-  error_log('PayMongo cleanup failed: ' . $e->getMessage());
-}
-
 $proofFile = null;
 if (str_contains((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'multipart/form-data')) {
   $data = json_decode((string) ($_POST['payload'] ?? ''), true) ?? [];
@@ -171,9 +163,6 @@ $slotLockTime = $isAsap ? '00:00:01' : $pickupTime;
 
 // Pre-orders are GCash-only — no cash, no other e-wallets/banks.
 $method = 'GCash';
-// Online GCash through PayMongo: no reference number, no manual verification.
-$viaGateway = paymongoEnabled() && (($data['pay_via'] ?? '') === 'paymongo');
-
 // Manual GCash needs the shop's account, a receipt screenshot, and a unique
 // reference detected from that screenshot by server-side OCR.
 // Returns [http status, message] or null when everything is fine. Kept as a
@@ -194,37 +183,10 @@ $manualPaymentError = function () use (&$ref, $db, $proofFile): ?array {
 // A customer redeeming a reward may end up with a free order, which has no
 // payment at all. Defer the payment checks for them until the total is known.
 $mayBeFree = $redeemPoints && ($redeemProductId > 0 || $redeemGeneralPoints > 0);
-if (!$viaGateway && !$mayBeFree && ($paymentError = $manualPaymentError())) {
+if (!$mayBeFree && ($paymentError = $manualPaymentError())) {
   http_response_code($paymentError[0]);
   echo json_encode(['ok' => false, 'message' => $paymentError[1]]);
   exit;
-}
-
-// One unpaid online order at a time. Each unpaid order holds a pickup slot and
-// reserved ingredients, so without a cap one customer could tie up a whole
-// slot, and a customer who closed PayMongo's page (or hit Back) would just
-// stack duplicates. First ask PayMongo whether the earlier order was actually
-// paid (a missed webhook), so a paid order never blocks a new one.
-if ($viaGateway) {
-  $ownerColumn = $role === ROLE_STUDENT ? 'student_id' : 'faculty_id';
-  $openStmt = $db->prepare(
-    "SELECT o.id, o.order_number
-       FROM orders o JOIN payments p ON p.order_id = o.id
-      WHERE o.{$ownerColumn} = ? AND o.status = 'pending'
-        AND p.gateway = 'paymongo' AND p.payment_status = 'pending'
-      ORDER BY o.id DESC LIMIT 3"
-  );
-  $openStmt->execute([(int) currentUserId()]);
-  foreach ($openStmt->fetchAll(PDO::FETCH_ASSOC) as $openOrder) {
-    if (paymongoReconcileOrder($db, (int) $openOrder['id']) === 'paid') continue;
-    http_response_code(422);
-    echo json_encode([
-      'ok'      => false,
-      'reason'  => 'unpaid_order_open',
-      'message' => "You still have an unpaid online order ({$openOrder['order_number']}). Open My Orders to complete the payment or cancel it, then place this order again.",
-    ]);
-    exit;
-  }
 }
 
 // Catalog prices, size adjustments and add-ons are re-read from the database.
@@ -245,7 +207,7 @@ try {
 $proofFileKey = null;
 $proofOcrAvailable = false;
 $proofExtractedReference = null;
-if (!$viaGateway && $proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+if ($proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
   try {
     $proofFileKey = manualGcashStoreImage($proofFile, 'proofs');
     $ocr = manualGcashExtractReference((string) manualGcashImagePath($proofFileKey, 'proofs'));
@@ -279,7 +241,7 @@ if (!$viaGateway && $proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) ==
 $gcashRefLockName = null;
 $db->beginTransaction();
 try {
-  if (!$viaGateway && !$mayBeFree && $ref !== null && $ref !== '') {
+  if (!$mayBeFree && $ref !== null && $ref !== '') {
     $gcashRefLockName = gcashRefLock($db, $ref);
     if ($gcashRefLockName === null) throw new RuntimeException('Another checkout is using this GCash reference. Please try again.');
     if (gcashRefInUse($db, $ref)) {
@@ -337,14 +299,13 @@ try {
   $total = round($total - $redemption['discount'], 2);
 
   // Fully covered by points: nothing to pay, so no GCash, no reference number
-  // and no PayMongo session. Otherwise the checks deferred above run now.
+  // Otherwise the checks deferred above run now.
   $isFree = $total <= 0;
   if ($isFree) {
     manualGcashDeleteImage($proofFileKey, 'proofs');
     $proofFileKey = null;
-    $viaGateway = false;
     $ref = null;
-  } elseif (!$viaGateway && $mayBeFree && ($paymentError = $manualPaymentError())) {
+  } elseif ($mayBeFree && ($paymentError = $manualPaymentError())) {
     throw new RuntimeException($paymentError[1]);
   }
 
@@ -398,12 +359,6 @@ try {
       "INSERT INTO payments (order_id, payment_method, amount_paid, payment_status, paid_at)
        VALUES (?, ?, 0, ?, NOW())"
     )->execute([$orderId, $method, PAY_STATUS_PAID]);
-  } elseif ($viaGateway) {
-    // Stays pending until PayMongo's webhook confirms the payment.
-    $db->prepare(
-      "INSERT INTO payments (order_id, payment_method, amount_paid, payment_status, gateway)
-       VALUES (?, ?, ?, ?, 'paymongo')"
-    )->execute([$orderId, $method, $total, $payStatus]);
   } else {
     $db->prepare(
       "INSERT INTO payments (order_id, payment_method, amount_paid, payment_status, reference_number, recipient_name, recipient_number, gcash_qr_key_snapshot, paid_at)
@@ -430,38 +385,6 @@ try {
     error_log('checkout audit log failed for order ' . $orderNo . ': ' . $e->getMessage());
   }
 
-  if ($viaGateway) {
-    // The order is saved. Now ask PayMongo for the hosted GCash payment page.
-    // Handled fully here (never rethrown) because the transaction is closed.
-    try {
-      $checkout = paymongoCreateCheckout(
-        $orderNo,
-        (float) $total,
-        (int) $orderId,
-        APP_URL . '/payment-return.php?order=' . urlencode($orderNo),
-        APP_URL . '/payment-return.php?order=' . urlencode($orderNo) . '&cancelled=1'
-      );
-      $db->prepare('UPDATE payments SET gateway_session_id = ? WHERE order_id = ?')->execute([$checkout['id'], $orderId]);
-      echo json_encode([
-        'ok'           => true,
-        'redirect_url' => $checkout['url'],
-        'order_number' => $orderNo,
-        'total'        => $total,
-        'message'      => 'Redirecting you to GCash to complete payment...',
-      ]);
-    } catch (Throwable $e) {
-      // Could not reach PayMongo: release the order again so nothing is left hanging.
-      try {
-        paymongoCancelUnpaidOrder($db, (int) $orderId, $role, $customerId);
-      } catch (Throwable $e2) {
-        error_log('PayMongo rollback failed: ' . $e2->getMessage());
-      }
-      http_response_code(502);
-      echo json_encode(['ok' => false, 'message' => $e instanceof RuntimeException ? $e->getMessage() : 'Could not start the online payment. Please try again.']);
-    }
-    exit;
-  }
-
   echo json_encode([
     'ok'           => true,
     'order_number' => $orderNo,
@@ -472,7 +395,7 @@ try {
     'loyalty_balance' => $redemptionResult['balance'],
     'points_expected_after_pickup' => loyaltyPointsFromSpend($db, $total),
     'free_order'   => $isFree,
-    'payment_proof_submitted' => !$isFree && !$viaGateway,
+    'payment_proof_submitted' => !$isFree,
     'redirect_url' => APP_URL . '/payment-return.php?order=' . urlencode($orderNo),
     'proof_reference_detected' => $proofExtractedReference !== null,
     'proof_ocr_available' => $proofOcrAvailable,
