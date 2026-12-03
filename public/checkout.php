@@ -114,6 +114,10 @@ $gcashQrKeyForCheckout = trim((string) getSetting('gcash_qr_key', ''));
         </div><button class="checkout-text-button" type="button" onclick="closePaymentModal()">Back to order</button>
       </div>
       <p class="confirm-subheading">Send the exact amount below, then upload your successful transaction receipt. The cashier will verify it before preparing your order.</p>
+      <div class="payment-receipt-reminder" id="paymentReceiptReminder" role="note">
+        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+        <div><strong>Save your GCash receipt</strong><span>After payment succeeds, take a screenshot or download the receipt in GCash. Keep it on your device so you can upload it below.</span></div>
+      </div>
       <?php if ($gcashQrKeyForCheckout !== ''): ?><div id="gcashQrPayment" class="gcash-qr-payment"><img src="<?= APP_URL ?>/api/gcash-qr.php?v=<?= e(rawurlencode($gcashQrKeyForCheckout)) ?>" alt="Kapehan ni Amang GCash merchant QR">
           <div class="gcash-qr-actions"><a href="<?= APP_URL ?>/api/gcash-qr.php?download=1&amp;v=<?= e(rawurlencode($gcashQrKeyForCheckout)) ?>" download="kapehan-gcash-qr.png" class="btn btn-outline"><i class="fa-solid fa-download"></i> Download QR</a><span>Pay by scanning this code. If you’re using one phone, download it and open it in your payment app if it supports QR images.</span></div>
         </div><?php else: ?><p class="confirm-subheading">No QR is set yet. Send the payment to the GCash number shown below.</p><?php endif; ?>

@@ -103,6 +103,40 @@ body.cart-locked {
   padding: 10px;
 }
 
+.payment-receipt-reminder {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 16px 0 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-warning-border);
+  border-left: 5px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.payment-receipt-reminder > i {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  font-size: 17px;
+}
+
+.payment-receipt-reminder strong,
+.payment-receipt-reminder span {
+  display: block;
+}
+
+.payment-receipt-reminder strong {
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+
+.payment-receipt-reminder span {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .payment-actions {
   position: sticky;
   bottom: -18px;

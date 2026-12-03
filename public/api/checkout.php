@@ -32,6 +32,38 @@ date_default_timezone_set('Asia/Manila');
 
 $db   = Database::getInstance();
 $role = currentRole();
+$findExistingGcashOrder = function (string $normalizedRef) use ($db, $role): ?array {
+  $ownerColumn = $role === ROLE_STUDENT ? 'student_id' : 'faculty_id';
+  $stmt = $db->prepare(
+    "SELECT o.order_number, o.total_amount
+       FROM orders o
+       JOIN payments p ON p.order_id = o.id
+      WHERE o.{$ownerColumn} = ?
+        AND o.status <> ?
+        AND p.payment_method = 'GCash'
+        AND p.payment_status IN (?, ?)
+        AND REPLACE(REPLACE(REPLACE(p.reference_number, ' ', ''), '-', ''), '.', '') = ?
+      ORDER BY o.id DESC LIMIT 1"
+  );
+  $stmt->execute([(int) currentUserId(), STATUS_CANCELLED, PAY_STATUS_PENDING, PAY_STATUS_PAID, $normalizedRef]);
+  $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+  if (!$existing) return null;
+  return [
+    'ok' => true,
+    'order_number' => $existing['order_number'],
+    'total' => (float) $existing['total_amount'],
+    'redirect_url' => APP_URL . '/payment-return.php?order=' . urlencode($existing['order_number']),
+    'points_redeemed' => 0,
+    'loyalty_discount' => 0,
+    'loyalty_balance' => loyaltyPointsBalance($db, $role, (int) currentUserId()),
+    'points_expected_after_pickup' => loyaltyPointsFromSpend($db, (float) $existing['total_amount']),
+    'free_order' => false,
+    'payment_proof_submitted' => true,
+    'proof_reference_detected' => true,
+    'proof_ocr_available' => true,
+    'message' => "Your receipt was already submitted with order {$existing['order_number']}. Showing that order now.",
+  ];
+};
 
 if (!onlineOrderingEnabled()) {
   http_response_code(503);
@@ -223,7 +255,19 @@ if (!$viaGateway && $proofFile && ($proofFile['error'] ?? UPLOAD_ERR_NO_FILE) ==
     if (!$proofExtractedReference) throw new RuntimeException('We could not read one clear GCash reference number from this screenshot. Upload a full, clear transaction receipt and try again.');
     $ref = normalizeGcashRef($proofExtractedReference);
     if ($refError = gcashRefInputError($ref)) throw new RuntimeException($refError);
-    if (gcashRefInUse($db, $ref)) throw new RuntimeException('This GCash reference number was already used for another order. Please check your receipt.');
+    if (gcashRefInUse($db, $ref)) {
+      // A prior request may have committed the order even if its response was
+      // lost. Treat the same customer's receipt as an idempotent retry and
+      // return the existing order instead of leaving them with an ambiguous
+      // network error or inviting a second submission.
+      $existing = $findExistingGcashOrder($ref);
+      if ($existing) {
+        manualGcashDeleteImage($proofFileKey, 'proofs');
+        echo json_encode($existing);
+        exit;
+      }
+      throw new RuntimeException('This GCash reference number was already used for another order. Please check your receipt.');
+    }
   } catch (Throwable $e) {
     manualGcashDeleteImage($proofFileKey, 'proofs');
     http_response_code(422);
@@ -238,7 +282,18 @@ try {
   if (!$viaGateway && !$mayBeFree && $ref !== null && $ref !== '') {
     $gcashRefLockName = gcashRefLock($db, $ref);
     if ($gcashRefLockName === null) throw new RuntimeException('Another checkout is using this GCash reference. Please try again.');
-    if (gcashRefInUse($db, $ref)) throw new RuntimeException('This GCash reference number was already used for another order. Please check your receipt.');
+    if (gcashRefInUse($db, $ref)) {
+      $db->rollBack();
+      gcashRefUnlock($db, $gcashRefLockName);
+      $gcashRefLockName = null;
+      $existing = $findExistingGcashOrder($ref);
+      if ($existing) {
+        manualGcashDeleteImage($proofFileKey, 'proofs');
+        echo json_encode($existing);
+        exit;
+      }
+      throw new RuntimeException('This GCash reference number was already used for another order. Please check your receipt.');
+    }
   }
   // The per-slot row serializes concurrent checkouts for the same pickup
   // time. The count and insert now happen while holding this row lock.
@@ -367,7 +422,13 @@ try {
   $proofFileKey = null; // file now belongs to the committed payment_proofs row
   gcashRefUnlock($db, $gcashRefLockName);
   $gcashRefLockName = null;
-  auditLog($role, currentUserId(), 'place_preorder', 'orders', $orderId);
+  try {
+    auditLog($role, currentUserId(), 'place_preorder', 'orders', $orderId);
+  } catch (Throwable $e) {
+    // The order is already committed; an audit-log failure must not turn that
+    // successful checkout into an apparent submission failure for the customer.
+    error_log('checkout audit log failed for order ' . $orderNo . ': ' . $e->getMessage());
+  }
 
   if ($viaGateway) {
     // The order is saved. Now ask PayMongo for the hosted GCash payment page.
@@ -412,6 +473,7 @@ try {
     'points_expected_after_pickup' => loyaltyPointsFromSpend($db, $total),
     'free_order'   => $isFree,
     'payment_proof_submitted' => !$isFree && !$viaGateway,
+    'redirect_url' => APP_URL . '/payment-return.php?order=' . urlencode($orderNo),
     'proof_reference_detected' => $proofExtractedReference !== null,
     'proof_ocr_available' => $proofOcrAvailable,
     'message'      => "Order {$orderNo} placed! Show your order QR at the counter to claim it.",

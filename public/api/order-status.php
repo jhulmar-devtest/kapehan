@@ -5,7 +5,7 @@
 // manual page refresh. Mirrors the XHR-gated pattern used by
 // api/preorder-badge.php for the cashier sidebar.
 //
-// Returns JSON: { orders: [ { id, status, awaiting_payment, has_feedback }, ... ] }
+// Returns JSON: { orders: [ { id, status, payment_status, proof_review_status, awaiting_payment, has_feedback }, ... ] }
 // awaiting_payment is true while an online (PayMongo) order is still unpaid.
 
 require_once __DIR__ . '/../../config/init.php';
@@ -33,7 +33,8 @@ if (empty($ids)) {
 
 $db = Database::getInstance();
 $placeholders = implode(',', array_fill(0, count($ids), '?'));
-$sql = "SELECT o.id, o.status,
+$sql = "SELECT o.id, o.status, p.payment_status,
+               (SELECT pp.review_status FROM payment_proofs pp WHERE pp.payment_id = p.id ORDER BY pp.id DESC LIMIT 1) AS proof_review_status,
                EXISTS(SELECT 1 FROM inventory_order_deductions iod WHERE iod.order_id = o.id) AS inventory_deducted,
                (p.gateway = 'paymongo' AND p.payment_status = 'pending' AND o.status = 'pending') AS awaiting_payment,
                (f.id IS NOT NULL) AS has_feedback

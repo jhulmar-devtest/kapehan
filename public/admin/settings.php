@@ -139,7 +139,9 @@ layoutHeader('Settings');
 <style>
   .admin-settings {
     display: grid;
-    gap: 20px
+    width: min(100%, 1180px);
+    gap: 22px;
+    margin: 0 auto 28px;
   }
 
   .admin-settings .page-header {
@@ -149,10 +151,9 @@ layoutHeader('Settings');
   .settings-section {
     background: var(--surface-color);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
+    border-radius: 18px;
     overflow: hidden;
-    box-shadow: var(--shadow-xs);
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    box-shadow: var(--shadow-sm);
   }
 
   .settings-section:focus-within {
@@ -164,10 +165,10 @@ layoutHeader('Settings');
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 16px;
-    padding: 18px 20px;
+    gap: 20px;
+    padding: 20px 24px;
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
+    border-radius: 18px;
     background: linear-gradient(115deg, var(--surface-color), var(--surface-raised));
   }
 
@@ -239,9 +240,10 @@ layoutHeader('Settings');
   .settings-section-head {
     display: flex;
     align-items: flex-start;
-    gap: 12px;
-    padding: 19px 22px 16px;
-    border-bottom: 1px solid var(--border-color)
+    gap: 14px;
+    padding: 21px 24px 19px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--surface-raised);
   }
 
   .settings-section-icon {
@@ -262,7 +264,7 @@ layoutHeader('Settings');
   }
 
   .settings-section-head .sub {
-    max-width: 720px;
+    max-width: 760px;
     margin: 4px 0 0;
     color: var(--text-muted);
     font-size: 12px;
@@ -270,13 +272,32 @@ layoutHeader('Settings');
   }
 
   .settings-section-body {
-    padding: 19px 22px 22px
+    padding: 24px
   }
 
   .settings-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 18px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px 22px;
+  }
+
+  .settings-grid .form-label {
+    display: block;
+    min-height: 1.4em;
+    margin-bottom: 7px;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .settings-grid .form-control {
+    min-height: 44px;
+  }
+
+  .settings-grid .form-hint {
+    display: block;
+    margin-top: 6px;
+    line-height: 1.45;
   }
 
   .settings-grid .form-group {
@@ -288,7 +309,10 @@ layoutHeader('Settings');
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-top: 18px
+    justify-content: flex-end;
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border-color);
   }
 
   .settings-form-actions .btn {
@@ -299,13 +323,18 @@ layoutHeader('Settings');
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    max-width: 760px;
-    padding: 14px 15px;
+    width: 100%;
+    max-width: none;
+    padding: 16px 18px;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     cursor: pointer;
     transition: border-color var(--transition-fast), background var(--transition-fast);
+  }
+
+  .settings-order-toggle {
+    margin-top: 22px;
   }
 
   .settings-toggle-card:hover {
@@ -339,6 +368,61 @@ layoutHeader('Settings');
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     background: var(--surface-raised)
+  }
+
+  .gcash-current {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 22px;
+    padding: 14px 18px 14px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+  }
+
+  .gcash-current img {
+    flex: 0 0 148px;
+    width: 148px;
+    height: 148px;
+    object-fit: contain;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: #fff;
+  }
+
+  .gcash-current-copy strong {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--text-primary);
+    font-size: 13px;
+  }
+
+  .gcash-current-copy .form-hint {
+    max-width: 420px;
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  .gcash-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gcash-upload-field {
+    grid-column: 1 / -1;
+  }
+
+  .gcash-upload-field input[type="file"] {
+    min-height: auto;
+    padding: 10px;
+    border: 1px dashed var(--border-strong);
+    background: var(--surface-raised);
+  }
+
+  #gcash-qr-crop-status:not(:empty) {
+    margin-top: 8px;
+    color: var(--text-secondary);
   }
 
   .settings-confirm-title {
@@ -461,9 +545,20 @@ layoutHeader('Settings');
     color: var(--primary-color)
   }
 
+  @media(max-width:900px) {
+    .settings-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
   @media(max-width:640px) {
+    .admin-settings {
+      gap: 16px;
+    }
+
     .settings-overview {
       grid-template-columns: 1fr;
+      padding: 17px;
     }
 
     .settings-status-list {
@@ -471,16 +566,32 @@ layoutHeader('Settings');
     }
 
     .settings-section-head {
-      padding: 16px
+      padding: 17px
     }
 
     .settings-section-body {
-      padding: 16px
+      padding: 18px
     }
 
     .settings-grid {
-      grid-template-columns: 1fr 1fr;
-      gap: 12px
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    .gcash-fields {
+      grid-template-columns: 1fr;
+    }
+
+    .gcash-current {
+      align-items: flex-start;
+      gap: 13px;
+      padding: 12px;
+    }
+
+    .gcash-current img {
+      flex-basis: 108px;
+      width: 108px;
+      height: 108px;
     }
 
     .settings-form-actions {
@@ -499,12 +610,16 @@ layoutHeader('Settings');
   }
 
   @media(max-width:420px) {
-    .settings-grid {
-      grid-template-columns: 1fr
+    .settings-overview-copy {
+      align-items: flex-start;
     }
 
     .settings-form-actions .btn {
       width: 100%
+    }
+
+    .gcash-current {
+      flex-direction: column;
     }
   }
 </style>
@@ -569,7 +684,7 @@ layoutHeader('Settings');
             <input id="asap-preparation-workload-limit" type="number" name="asap_preparation_workload_limit" class="form-control" min="1" max="99" value="<?= e($asapWorkloadLimit) ?>"><small class="form-hint">Pause ASAP when this many drinks are in preparation. Counts walk-ins and active online orders. Default: 8 drinks.</small>
           </div>
         </div>
-        <div style="margin-top:18px">
+        <div class="settings-order-toggle">
           <input type="hidden" name="online_ordering_enabled" value="0">
           <label class="settings-toggle-card">
             <input type="checkbox" name="online_ordering_enabled" value="1" <?= $onlineOrderingOpen ? 'checked' : '' ?>>
@@ -590,14 +705,16 @@ layoutHeader('Settings');
     </div>
     <div class="settings-section-body">
       <?php if ($gcashQrKey && manualGcashImagePath($gcashQrKey, 'qr')): ?>
-        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px"><img src="<?= APP_URL ?>/api/gcash-qr.php?v=<?= e(rawurlencode($gcashQrKey)) ?>" alt="Current Kapehan GCash merchant QR" style="width:180px;height:180px;object-fit:contain;border:1px solid var(--border-color);border-radius:12px;background:#fff;padding:8px"><span class="form-hint">Current QR shown in the student and faculty manual payment step.</span></div>
+        <div class="gcash-current"><img src="<?= APP_URL ?>/api/gcash-qr.php?v=<?= e(rawurlencode($gcashQrKey)) ?>" alt="Current Kapehan GCash merchant QR">
+          <div class="gcash-current-copy"><strong>Current customer payment QR</strong><span class="form-hint">This is the QR students and faculty will see during manual GCash checkout.</span></div>
+        </div>
       <?php else: ?><p class="form-hint" style="margin-bottom:16px">No merchant QR uploaded. Manual GCash checkout will continue showing the saved account name and number.</p><?php endif; ?>
       <form method="POST" enctype="multipart/form-data">
         <?= csrfField() ?><input type="hidden" name="save_gcash" value="1">
-        <div class="settings-grid">
+        <div class="settings-grid gcash-fields">
           <div class="form-group"><label class="form-label" for="gcash-name">Account name</label><input id="gcash-name" type="text" name="gcash_payment_name" class="form-control" maxlength="100" required value="<?= e($gcashName) ?>" placeholder="Name shown on the merchant account"></div>
           <div class="form-group"><label class="form-label" for="gcash-number">GCash number</label><input id="gcash-number" type="tel" name="gcash_payment_number" class="form-control" inputmode="numeric" required value="<?= e($gcashNumber) ?>" placeholder="09XXXXXXXXX"></div>
-          <div class="form-group"><label class="form-label" for="gcash-qr-image"><?= $gcashQrKey ? 'Replace merchant QR image (optional)' : 'Upload merchant QR image (optional)' ?></label><input id="gcash-qr-image" type="file" name="gcash_qr_image" class="form-control" accept="image/png,image/jpeg,image/webp"><small class="form-hint">JPG, PNG, or WebP · up to 4 MB. Use the official merchant QR. Leave blank to keep the current QR.</small></div>
+          <div class="form-group gcash-upload-field"><label class="form-label" for="gcash-qr-image"><?= $gcashQrKey ? 'Replace merchant QR image (optional)' : 'Upload merchant QR image (optional)' ?></label><input id="gcash-qr-image" type="file" name="gcash_qr_image" class="form-control" accept="image/png,image/jpeg,image/webp"><small class="form-hint">JPG, PNG, or WebP · up to 4 MB. The QR is framed automatically when detected. Leave blank to keep the current QR.</small><small id="gcash-qr-crop-status" class="form-hint" role="status" aria-live="polite"></small></div>
           <div class="form-group"><label class="form-label" for="gcash-confirm-password">Admin password</label><input id="gcash-confirm-password" type="password" name="confirm_password" class="form-control" autocomplete="current-password" required placeholder="Confirm these payment details"></div>
         </div>
         <div class="settings-form-actions"><button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save GCash payment details</button></div>
@@ -644,5 +761,113 @@ layoutHeader('Settings');
     </div>
   </section>
 </div>
+
+<script>
+  (() => {
+    const input = document.getElementById('gcash-qr-image');
+    const status = document.getElementById('gcash-qr-crop-status');
+    const form = input?.form;
+    if (!input || !status || !form) return;
+
+    let preparing = false;
+    input.addEventListener('change', () => {
+      status.textContent = input.files?.length ? 'QR framing will run when you save.' : '';
+    });
+
+    form.addEventListener('submit', async (event) => {
+      const file = input.files?.[0];
+      if (!file || preparing) return;
+      event.preventDefault();
+      preparing = true;
+      const submitButton = form.querySelector('button[type="submit"]');
+      if (submitButton) submitButton.disabled = true;
+
+      try {
+        if (!window.createImageBitmap || !window.DataTransfer) {
+          status.textContent = 'Automatic QR framing is not available in this browser. Saving the original image.';
+        } else {
+          const bitmap = await createImageBitmap(file);
+          try {
+            let bounds = [];
+            if (typeof window.jsQR === 'function') {
+              const scanScale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+              const scanCanvas = document.createElement('canvas');
+              scanCanvas.width = Math.max(1, Math.round(bitmap.width * scanScale));
+              scanCanvas.height = Math.max(1, Math.round(bitmap.height * scanScale));
+              const scanContext = scanCanvas.getContext('2d', {
+                willReadFrequently: true
+              });
+              if (!scanContext) throw new Error('Canvas unavailable');
+              scanContext.drawImage(bitmap, 0, 0, scanCanvas.width, scanCanvas.height);
+              const pixels = scanContext.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+              const decoded = window.jsQR(pixels.data, pixels.width, pixels.height, {
+                inversionAttempts: 'attemptBoth'
+              });
+              if (decoded?.location) {
+                const points = [decoded.location.topLeftCorner, decoded.location.topRightCorner, decoded.location.bottomRightCorner, decoded.location.bottomLeftCorner];
+                const xs = points.map((point) => point.x / scanScale);
+                const ys = points.map((point) => point.y / scanScale);
+                bounds.push({
+                  x: Math.min(...xs),
+                  y: Math.min(...ys),
+                  width: Math.max(...xs) - Math.min(...xs),
+                  height: Math.max(...ys) - Math.min(...ys)
+                });
+              }
+            }
+            if (!bounds.length && 'BarcodeDetector' in window) {
+              const detector = new BarcodeDetector({
+                formats: ['qr_code']
+              });
+              bounds = (await detector.detect(bitmap)).map((code) => code.boundingBox).filter((box) => box && box.width > 0 && box.height > 0);
+            }
+            bounds.sort((a, b) => (b.width * b.height) - (a.width * a.height));
+
+            if (bounds.length) {
+              const box = bounds[0];
+              const side = Math.min(Math.max(box.width, box.height) * 1.24, bitmap.width, bitmap.height);
+              const centerX = box.x + box.width / 2;
+              const centerY = box.y + box.height / 2;
+              const sourceX = Math.max(0, Math.min(bitmap.width - side, centerX - side / 2));
+              const sourceY = Math.max(0, Math.min(bitmap.height - side, centerY - side / 2));
+              const sourceSide = side;
+              const outputSide = Math.max(320, Math.min(2000, Math.round(sourceSide)));
+              const canvas = document.createElement('canvas');
+              canvas.width = outputSide;
+              canvas.height = outputSide;
+              const context = canvas.getContext('2d');
+              if (!context) throw new Error('Canvas unavailable');
+              context.fillStyle = '#fff';
+              context.fillRect(0, 0, outputSide, outputSide);
+              const fittedSide = Math.round(outputSide * 0.9);
+              const offset = Math.floor((outputSide - fittedSide) / 2);
+              context.drawImage(bitmap, sourceX, sourceY, sourceSide, sourceSide, offset, offset, fittedSide, fittedSide);
+              const cropped = await new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Crop failed')), 'image/png'));
+              const croppedFile = new File([cropped], 'gcash-qr.png', {
+                type: 'image/png',
+                lastModified: Date.now()
+              });
+              const transfer = new DataTransfer();
+              transfer.items.add(croppedFile);
+              input.files = transfer.files;
+              status.textContent = 'QR detected and framed. Saving the cropped image.';
+            } else {
+              status.textContent = 'No QR was detected. Saving the original image; make sure it contains the merchant QR.';
+            }
+          } finally {
+            bitmap.close();
+          }
+        }
+      } catch (error) {
+        status.textContent = 'The QR could not be framed automatically. Saving the original image.';
+      }
+
+      if (submitButton) submitButton.disabled = false;
+      form.requestSubmit();
+    });
+  })();
+</script>
+
+<script src="<?= APP_URL ?>/../assets/js/jsQR.min.js?v=<?= (int) filemtime(__DIR__ . '/../../assets/js/jsQR.min.js') ?>"></script>
 
 <?php layoutFooter(); ?>

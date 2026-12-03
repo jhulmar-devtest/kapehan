@@ -868,6 +868,7 @@ function configurePaymentModal(mode) {
   show(document.getElementById("paymentProofFile"), manual);
   show(modal.querySelector('label[for="paymentProofFile"]'), manual);
   show(document.getElementById("paymentProofHint"), manual);
+  show(document.getElementById("paymentReceiptReminder"), manual);
   show(document.getElementById("gcashQrPayment"), manual);
 
   if (mode === "free") {
@@ -960,19 +961,22 @@ function submitOrder() {
   } else {
     headers["Content-Type"] = "application/json";
   }
-  fetch(`${APP_URL}/api/checkout.php`, {
-    method: "POST",
-    headers,
-    body: requestBody,
-  })
-    .then((r) => r.json())
-    .then((res) => {
+  const submitCheckoutRequest = () =>
+    fetch(`${APP_URL}/api/checkout.php`, {
+      method: "POST",
+      headers,
+      body: requestBody,
+    }).then((r) =>
+      r.json().then((res) => {
+        if (r.status >= 500) throw new Error(res.message || "Checkout response failed.");
+        return res;
+      }),
+    );
+
+  const handleCheckoutResponse = (res) => {
       if (res.ok && res.redirect_url) {
-        // Online GCash: the order now exists on the server (held until it is
-        // paid), so the cart is emptied before handing the customer over to
-        // PayMongo. Otherwise pressing Back would show a full cart and invite
-        // a duplicate order. If they abandon the payment they can finish or
-        // cancel it from My Orders, and Reorder refills the cart.
+        // The order is saved. Empty the cart before leaving checkout so Back
+        // cannot accidentally invite a second order with the same receipt.
         saveCart([]);
         const redeemBox = document.getElementById("redeemLoyaltyCheckbox");
         if (redeemBox) redeemBox.checked = false;
@@ -1007,9 +1011,27 @@ function submitOrder() {
         }
         showToast("error", res.message || "Something went wrong.");
       }
-    })
-    .catch(() => {
-      showToast("error", "Network error — please try again.");
+  };
+
+  submitCheckoutRequest()
+    .then(handleCheckoutResponse)
+    .catch(async () => {
+      // A request can reach the server and create an order while its response
+      // is lost. Retrying manual GCash is safe because the server recognizes
+      // this customer's already-used receipt and returns that existing order.
+      if (!useGateway && !isFree) {
+        try {
+          handleCheckoutResponse(await submitCheckoutRequest());
+          return;
+        } catch {
+          // Fall through to a clear status message when the retry also fails.
+        }
+      }
+      showToast(
+        "warning",
+        "We couldn't confirm your order. Check My Orders before trying again; your first submission may already have gone through.",
+        10000,
+      );
     })
     .finally(() => {
       placeBtn.disabled = false;
